@@ -9,7 +9,9 @@ ALTER TABLE public."user"
         password_hash IS NULL OR length(btrim(password_hash)) > 0
     );
 
-CREATE UNIQUE INDEX user_account_unique ON public."user" (lower(account))
+-- 账号查重/登录用表达式索引加速；全局唯一性由 V12 的 user_account 映射表保证
+-- （分区表无法跨分区建不含分区键的唯一索引）
+CREATE INDEX idx_user_account_lower ON public."user" (lower(account))
     WHERE account IS NOT NULL;
 
 COMMENT ON COLUMN public."user".account IS '登录账号，忽略大小写唯一；NULL 表示尚未配置账号';

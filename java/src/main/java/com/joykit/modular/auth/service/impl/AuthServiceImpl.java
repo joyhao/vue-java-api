@@ -41,10 +41,10 @@ public class AuthServiceImpl implements AuthService {
     void setClock(java.time.Clock clock) { this.clock = clock; }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public void register(String account, String password) {
         long started = System.nanoTime();
-        // 表按 id 哈希分区后无法保留跨分区的账号唯一索引（唯一索引必须包含分区键），
-        // 查重移到应用层；并发窗口极小，库内仍保留分区级校验兜底
+        // 应用层预检查：常规重复账号免跑密码哈希；并发冲突由下面映射表主键兜底
         if (authMapper.findByAccount(account) != null) {
             throw new com.joykit.common.exception.BusinessException(
                     com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在");
@@ -59,6 +59,8 @@ public class AuthServiceImpl implements AuthService {
         user.setCreatedAt(Instant.now());
         user.setUpdatedAt(user.getCreatedAt());
         userMapper.insert(user);
+        // 写映射表占用账号：主键冲突会抛 DuplicateKeyException，由 controller 转成 409
+        authMapper.insertAccount(account, user.getId());
         long finished = System.nanoTime();
         org.slf4j.LoggerFactory.getLogger(AuthServiceImpl.class).info(
                 "注册耗时: 密码哈希={}ms, 数据库写入={}ms, 总计={}ms",

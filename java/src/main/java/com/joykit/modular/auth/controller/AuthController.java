@@ -28,12 +28,12 @@ public class AuthController {
     @Operation(summary = "注册账号")
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    public Result<Boolean> register(@Valid @RequestBody RegisterDTO body, HttpServletRequest request) {
+    public Result<Boolean> register(@Valid @RequestBody RegisterDTO body) {
         try {
             auth.register(body.account(), body.password());
         } catch (org.springframework.dao.DuplicateKeyException exception) {
             Throwable cause = exception.getMostSpecificCause();
-            if (cause.getMessage() != null && cause.getMessage().contains("user_account_unique")) {
+            if (cause.getMessage() != null && cause.getMessage().contains("user_account_pkey")) {
                 throw new com.joykit.common.exception.BusinessException(
                         com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在");
             }

@@ -39,7 +39,7 @@ class RegisterTest {
 
     @Test
     void duplicateAccountReturnsConflict() throws Exception {
-        doThrow(new DuplicateKeyException("duplicate key violates user_account_unique")).when(service).register(anyString(), anyString());
+        doThrow(new DuplicateKeyException("duplicate key violates user_account_pkey")).when(service).register(anyString(), anyString());
         mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"account\":\"test_user\",\"password\":\"TestPassword123\",\"confirmPassword\":\"TestPassword123\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value("账号已存在"));
@@ -64,10 +64,16 @@ class RegisterTest {
     }
 
     @Test
-    void serviceStoresHashNotPlaintext() {
+    void serviceStoresHashNotPlaintextAndClaimsAccount() {
         var userMapper = mock(com.joykit.modular.user.mapper.UserMapper.class);
+        var authMapper = mock(com.joykit.modular.auth.mapper.AuthMapper.class);
+        // MyBatis-Plus 的 INSERT 会回填雪花 id；mock 不会，这里手动模拟
+        doAnswer(invocation -> {
+            ((com.joykit.modular.user.po.UserPO) invocation.getArgument(0)).setId(12345L);
+            return 1;
+        }).when(userMapper).insert(any(com.joykit.modular.user.po.UserPO.class));
         var impl = new com.joykit.modular.auth.service.impl.AuthServiceImpl(
-                mock(com.joykit.modular.auth.mapper.AuthMapper.class), userMapper,
+                authMapper, userMapper,
                 new com.joykit.modular.auth.mapping.AuthMapping(), mock(com.joykit.modular.auth.service.JwtTokens.class),
                 mock(com.joykit.modular.auth.service.RedisSessions.class));
         impl.register("test_user", "TestPassword123");
@@ -76,5 +82,25 @@ class RegisterTest {
         assertEquals("test_user", user.getValue().getAccount());
         assertNotEquals("TestPassword123", user.getValue().getPasswordHash());
         assertTrue(PasswordHasher.matches("TestPassword123", user.getValue().getPasswordHash()));
+        // 用户写入后要占用映射表账号，数据库主键兜住并发重复
+        var order = inOrder(userMapper, authMapper);
+        order.verify(userMapper).insert(any(com.joykit.modular.user.po.UserPO.class));
+        order.verify(authMapper).insertAccount("test_user", 12345L);
+    }
+
+    @Test
+    void servicePrechecksAccountBeforeHashing() {
+        var userMapper = mock(com.joykit.modular.user.mapper.UserMapper.class);
+        var authMapper = mock(com.joykit.modular.auth.mapper.AuthMapper.class);
+        when(authMapper.findByAccount("taken")).thenReturn(new com.joykit.modular.user.po.UserPO());
+        var impl = new com.joykit.modular.auth.service.impl.AuthServiceImpl(
+                authMapper, userMapper,
+                new com.joykit.modular.auth.mapping.AuthMapping(), mock(com.joykit.modular.auth.service.JwtTokens.class),
+                mock(com.joykit.modular.auth.service.RedisSessions.class));
+
+        assertThrows(com.joykit.common.exception.BusinessException.class,
+                () -> impl.register("taken", "TestPassword123"));
+        verify(userMapper, never()).insert(any(com.joykit.modular.user.po.UserPO.class));
+        verify(authMapper, never()).insertAccount(anyString(), anyLong());
     }
 }
