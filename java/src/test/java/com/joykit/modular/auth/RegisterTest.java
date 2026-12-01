@@ -49,7 +49,9 @@ class RegisterTest {
     void mismatchedPasswordsNeverReachService() throws Exception {
         mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"account\":\"test_user\",\"password\":\"TestPassword123\",\"confirmPassword\":\"different\"}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data.errors.passwordConfirmed[0]").value("两次密码不一致"));
+        // 校验发生在进入控制器之前：既不调用业务，也不消耗该 IP 的注册限流次数
         verifyNoInteractions(service);
     }
 

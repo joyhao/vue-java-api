@@ -31,10 +31,6 @@ public class AuthController {
     public Result<Boolean> register(@Valid @RequestBody RegisterDTO body, HttpServletRequest request) {
         // 注册是匿名接口且每次要跑 PBKDF2，先做 IP 频率限制
         rateLimiter.checkRegisterAllowed(clientIp(request));
-        if (!body.password().equals(body.confirmPassword())) {
-            throw new com.joykit.common.exception.BusinessException(
-                    com.joykit.common.exception.BusinessException.Kind.VALIDATION, "两次密码不一致");
-        }
         try {
             auth.register(body.account(), body.password());
         } catch (org.springframework.dao.DuplicateKeyException exception) {
