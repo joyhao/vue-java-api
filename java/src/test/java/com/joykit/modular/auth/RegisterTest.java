@@ -42,7 +42,7 @@ class RegisterTest {
         doThrow(new DuplicateKeyException("duplicate key violates user_account_pkey")).when(service).register(anyString(), anyString());
         mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"account\":\"test_user\",\"password\":\"TestPassword123\",\"confirmPassword\":\"TestPassword123\"}"))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value("账号已存在"));
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value("账号已存在1"));
     }
 
     @Test

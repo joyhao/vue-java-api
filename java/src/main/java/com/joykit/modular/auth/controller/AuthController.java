@@ -35,7 +35,7 @@ public class AuthController {
             Throwable cause = exception.getMostSpecificCause();
             if (cause.getMessage() != null && cause.getMessage().contains("user_account_pkey")) {
                 throw new com.joykit.common.exception.BusinessException(
-                        com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在");
+                        com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在1");
             }
             throw exception;
         }

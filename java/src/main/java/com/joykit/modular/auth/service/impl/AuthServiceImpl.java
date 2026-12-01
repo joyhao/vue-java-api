@@ -47,7 +47,7 @@ public class AuthServiceImpl implements AuthService {
         // 应用层预检查：常规重复账号免跑密码哈希；并发冲突由下面映射表主键兜底
         if (authMapper.findByAccount(account) != null) {
             throw new com.joykit.common.exception.BusinessException(
-                    com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在");
+                    com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在2");
         }
         String passwordHash = PasswordHasher.hash(password);
         long hashed = System.nanoTime();
