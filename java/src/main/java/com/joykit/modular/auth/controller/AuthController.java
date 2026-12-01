@@ -29,8 +29,6 @@ public class AuthController {
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     public Result<Boolean> register(@Valid @RequestBody RegisterDTO body, HttpServletRequest request) {
-        // 注册是匿名接口且每次要跑 PBKDF2，先做 IP 频率限制
-        rateLimiter.checkRegisterAllowed(clientIp(request));
         try {
             auth.register(body.account(), body.password());
         } catch (org.springframework.dao.DuplicateKeyException exception) {
