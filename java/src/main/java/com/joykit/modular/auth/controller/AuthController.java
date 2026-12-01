@@ -46,10 +46,9 @@ public class AuthController {
     @PostMapping("/login")
     public Result<LoginVO> login(@Valid @RequestBody LoginDTO body, HttpServletRequest request,
                                  HttpServletResponse response) {
-        var type = body.clientType() == null ? AuthService.ClientType.WEB : body.clientType();
         // 登录是匿名接口且每次要跑 PBKDF2：先限流（账号失败锁定 + IP 窗口），再进业务
         rateLimiter.checkLoginAllowed(clientIp(request), body.account());
-        var login = auth.login(body.account(), body.password(), type);
+        var login = auth.login(body.account(), body.password(), body.clientType());
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         if (login == null) {
             rateLimiter.recordLoginFailure(clientIp(request), body.account());
