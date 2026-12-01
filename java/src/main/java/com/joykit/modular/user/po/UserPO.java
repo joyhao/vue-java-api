@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 @Data
@@ -14,7 +16,7 @@ public class UserPO {
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private String account;
-    @com.fasterxml.jackson.annotation.JsonIgnore
+    @JsonIgnore
     @lombok.ToString.Exclude
     private String passwordHash;
     private Instant lastLoginAt;

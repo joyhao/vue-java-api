@@ -45,7 +45,7 @@ public class AuthServiceImpl implements AuthService {
         long started = System.nanoTime();
         // 表按 id 哈希分区后无法保留跨分区的账号唯一索引（唯一索引必须包含分区键），
         // 查重移到应用层；并发窗口极小，库内仍保留分区级校验兜底
-        if (authMapper.findByAccount(account.trim()) != null) {
+        if (authMapper.findByAccount(account) != null) {
             throw new com.joykit.common.exception.BusinessException(
                     com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在");
         }
