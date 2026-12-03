@@ -19,7 +19,8 @@ import org.springframework.stereotype.Component;
 public class JwtTokens {
     private final byte[] key;
     private static final String ISSUER = "joykit-api";
-    public record Claims(AuthService.Identity user, Instant expiresAt, String sessionId) {}
+    /** 已通过校验的令牌信息：用户身份、过期时刻与会话 id */
+    public record VerifiedToken(AuthService.Identity user, Instant expiresAt, String sessionId) {}
 
     public JwtTokens(@Value("${JWT_SECRET:${app.auth.jwt-secret}}") String secret) {
         key = Base64.getDecoder().decode(secret);
@@ -42,7 +43,7 @@ public class JwtTokens {
         } catch (JOSEException exception) { throw new IllegalStateException("JWT签名失败", exception); }
     }
 
-    public Claims verify(String token, String type) {
+    public VerifiedToken verify(String token, String type) {
         if (token == null || token.length() > AuthConstants.MAX_TOKEN_LENGTH) return null;
         try {
             SignedJWT jwt = SignedJWT.parse(token);
@@ -58,7 +59,7 @@ public class JwtTokens {
             var user = new AuthService.Identity(Long.parseLong(claims.getSubject()), claims.getStringClaim("account"), claims.getStringClaim("name"), client);
             String sid = claims.getStringClaim("sid");
             if (sid == null || sid.isBlank()) return null;
-            return new Claims(user, claims.getExpirationTime().toInstant(), sid);
+            return new VerifiedToken(user, claims.getExpirationTime().toInstant(), sid);
         } catch (java.text.ParseException | JOSEException | IllegalArgumentException | NullPointerException exception) { return null; }
     }
 }

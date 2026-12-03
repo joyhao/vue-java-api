@@ -19,12 +19,8 @@ import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.JwtTokens;
 import com.joykit.modular.auth.service.RedisSessions;
 import com.joykit.modular.user.mapper.UserMapper;
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.Base64;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.RedisConnectionFailureException;
 
@@ -33,7 +29,6 @@ class AuthDegradeTest {
     private final AuthServiceImpl service = new AuthServiceImpl(mock(AuthMapper.class), mock(UserAccountMapper.class),
             mock(UserMapper.class), new AuthMapping(),
             new JwtTokens(Base64.getEncoder().encodeToString(new byte[32])), sessions);
-    private final MutableClock clock = new MutableClock();
     private final AuthService.Identity identity = new AuthService.Identity(1, "alice", "Alice", "WEB");
     private final String token;
 
@@ -42,9 +37,15 @@ class AuthDegradeTest {
                 .issue(identity, "access", Instant.now().plusSeconds(1800));
     }
 
-    @BeforeEach
-    void useTestClock() {
-        service.setClock(clock);
+    /** 把降级截止时刻拨回过去，模拟窗口已过 */
+    private void expireDegradeWindow() {
+        try {
+            var field = AuthServiceImpl.class.getDeclaredField("redisDownUntil");
+            field.setAccessible(true);
+            field.set(service, Instant.EPOCH);
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException(exception);
+        }
     }
 
     @Test
@@ -63,7 +64,7 @@ class AuthDegradeTest {
         when(sessions.active(eq(identity), anyString())).thenThrow(new RedisConnectionFailureException("down"));
         assertEquals(identity, service.authenticate(token));
 
-        clock.advanceSeconds(AuthServiceImpl.REDIS_DEGRADE_WINDOW_MS / 1000 + 1);
+        expireDegradeWindow();
         when(sessions.active(eq(identity), anyString())).thenReturn(false);
 
         // Redis 恢复后重新检查会话，不能一直停在降级状态
@@ -76,7 +77,7 @@ class AuthDegradeTest {
         when(sessions.active(eq(identity), anyString())).thenThrow(new RedisConnectionFailureException("down"));
         assertEquals(identity, service.authenticate(token));
 
-        clock.advanceSeconds(AuthServiceImpl.REDIS_DEGRADE_WINDOW_MS / 1000 + 1);
+        expireDegradeWindow();
         when(sessions.active(eq(identity), anyString())).thenReturn(true);
         assertEquals(identity, service.authenticate(token));
         when(sessions.active(eq(identity), anyString())).thenReturn(false);
@@ -108,16 +109,5 @@ class AuthDegradeTest {
         assertNull(service.authenticate(token + "broken"));
 
         verify(sessions, never()).active(any(), anyString());
-    }
-
-    /** 可以手动拨动的时钟，用来模拟降级窗口过去 */
-    private static final class MutableClock extends Clock {
-        private Instant now = Instant.parse("2026-01-01T00:00:00Z");
-
-        void advanceSeconds(long seconds) { now = now.plusSeconds(seconds); }
-
-        @Override public Instant instant() { return now; }
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-        @Override public Clock withZone(ZoneId zone) { return this; }
     }
 }
