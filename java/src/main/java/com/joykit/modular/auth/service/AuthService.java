@@ -1,7 +1,6 @@
 package com.joykit.modular.auth.service;
 
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.Instant;
 
@@ -21,7 +20,7 @@ public interface AuthService {
      * 登录用户的身份快照：从 JWT 还原出来，在 service 层内部传递，也可作为 /auth/me 的响应
      */
     record Identity(
-            @JsonSerialize(using = ToStringSerializer.class) long id,
+            @JsonIgnore long id, // 仅内部使用（JWT subject / 会话键），不返回给前端
             String account,
             String name,
             String clientType) { }
@@ -57,7 +56,14 @@ public interface AuthService {
     Login login(String account, String password, ClientType clientType);
 
     /**
-     * 校验访问令牌，返回令牌对应的用户身份；令牌无效返回 null
+     * 校验访问令牌（access token）并取出令牌对应的用户身份，供 /auth/me 等需要登录态的接口使用。
+     *
+     * <p>校验内容：JWT 签名、issuer/audience、token_type、过期时间、签发时间；
+     * 还会检查 Redis 会话是否仍然有效（除非处于 Redis 降级窗口），以及本机登出名单。
+     *
+     * @param token 前端在 Authorization: Bearer 头里携带的访问令牌
+     * @return 校验通过返回用户身份（id/account/name/clientType）；令牌无效、已过期、
+     *         会话已吊销或用户已登出时返回 null，调用方据此判定为未登录
      */
     Identity authenticate(String token);
 

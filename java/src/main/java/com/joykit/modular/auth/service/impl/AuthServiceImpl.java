@@ -2,7 +2,9 @@ package com.joykit.modular.auth.service.impl;
 
 import com.joykit.common.constants.AuthConstants;
 import com.joykit.modular.auth.mapper.AuthMapper;
+import com.joykit.modular.auth.mapper.UserAccountMapper;
 import com.joykit.modular.auth.mapping.AuthMapping;
+import com.joykit.modular.auth.po.UserAccountPO;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.PasswordHasher;
 import com.joykit.modular.auth.service.RedisSessions;
@@ -27,6 +29,7 @@ import static java.util.UUID.randomUUID;
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
     private final AuthMapper authMapper;
+    private final UserAccountMapper userAccountMapper;
     private final UserMapper userMapper;
     private final AuthMapping authMapping;
     private final com.joykit.modular.auth.service.JwtTokens jwtTokens;
@@ -59,14 +62,12 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @org.springframework.transaction.annotation.Transactional
     public void register(String account, String password) {
-        long started = System.nanoTime();
         // 应用层预检查：常规重复账号免跑密码哈希；并发冲突由下面映射表主键兜底
         if (authMapper.findByAccount(account) != null) {
             throw new com.joykit.common.exception.BusinessException(
                     com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在2");
         }
         String passwordHash = PasswordHasher.hash(password);
-        long hashed = System.nanoTime();
         UserPO user = new UserPO();
         user.setAccount(account);
         user.setName(account);
@@ -76,12 +77,11 @@ public class AuthServiceImpl implements AuthService {
         user.setUpdatedAt(user.getCreatedAt());
         userMapper.insert(user);
         // 写映射表占用账号：主键冲突会抛 DuplicateKeyException，由 controller 转成 409
-        authMapper.insertAccount(account, user.getId());
-        long finished = System.nanoTime();
-        org.slf4j.LoggerFactory.getLogger(AuthServiceImpl.class).info(
-                "注册耗时: 密码哈希={}ms, 数据库写入={}ms, 总计={}ms",
-                (hashed - started) / 1_000_000, (finished - hashed) / 1_000_000,
-                (finished - started) / 1_000_000);
+        UserAccountPO userAccount = new UserAccountPO();
+        userAccount.setAccountKey(account.toLowerCase(java.util.Locale.ROOT));
+        userAccount.setUserId(user.getId());
+        userAccountMapper.insert(userAccount);
+
     }
 
     @Override
@@ -99,9 +99,7 @@ public class AuthServiceImpl implements AuthService {
         if (user == null || !valid || !Objects.equals(user.getStatus(), 1)) return null;
 
         Instant now = Instant.now();
-
         String sid = randomUUID().toString();
-        System.out.println(clientType.name());
         Identity identity = authMapping.poToIdentity(user, clientType.name());
 
         var login = issue(identity, now.plus(AuthConstants.REFRESH_TOKEN_TTL), sid);

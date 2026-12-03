@@ -34,7 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
 class LoginServiceTest {
     private final AuthMapper mapper = mock(AuthMapper.class);
     private final RedisSessions sessions = mock(RedisSessions.class);
-    private final AuthServiceImpl service = new AuthServiceImpl(mapper, mock(UserMapper.class), new AuthMapping(),
+    private final AuthServiceImpl service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class),
+            mock(UserMapper.class), new AuthMapping(),
             new JwtTokens(Base64.getEncoder().encodeToString(new byte[32])), sessions);
     private final UserPO user = new UserPO();
 

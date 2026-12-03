@@ -72,8 +72,9 @@ class RegisterTest {
             ((com.joykit.modular.user.po.UserPO) invocation.getArgument(0)).setId(12345L);
             return 1;
         }).when(userMapper).insert(any(com.joykit.modular.user.po.UserPO.class));
+        var userAccountMapper = mock(com.joykit.modular.auth.mapper.UserAccountMapper.class);
         var impl = new com.joykit.modular.auth.service.impl.AuthServiceImpl(
-                authMapper, userMapper,
+                authMapper, userAccountMapper, userMapper,
                 new com.joykit.modular.auth.mapping.AuthMapping(), mock(com.joykit.modular.auth.service.JwtTokens.class),
                 mock(com.joykit.modular.auth.service.RedisSessions.class));
         impl.register("test_user", "TestPassword123");
@@ -83,9 +84,12 @@ class RegisterTest {
         assertNotEquals("TestPassword123", user.getValue().getPasswordHash());
         assertTrue(PasswordHasher.matches("TestPassword123", user.getValue().getPasswordHash()));
         // 用户写入后要占用映射表账号，数据库主键兜住并发重复
-        var order = inOrder(userMapper, authMapper);
+        var order = inOrder(userMapper, userAccountMapper);
         order.verify(userMapper).insert(any(com.joykit.modular.user.po.UserPO.class));
-        order.verify(authMapper).insertAccount("test_user", 12345L);
+        var account = ArgumentCaptor.forClass(com.joykit.modular.auth.po.UserAccountPO.class);
+        order.verify(userAccountMapper).insert(account.capture());
+        assertEquals("test_user", account.getValue().getAccountKey());
+        assertEquals(12345L, account.getValue().getUserId());
     }
 
     @Test
@@ -93,14 +97,15 @@ class RegisterTest {
         var userMapper = mock(com.joykit.modular.user.mapper.UserMapper.class);
         var authMapper = mock(com.joykit.modular.auth.mapper.AuthMapper.class);
         when(authMapper.findByAccount("taken")).thenReturn(new com.joykit.modular.user.po.UserPO());
+        var userAccountMapper = mock(com.joykit.modular.auth.mapper.UserAccountMapper.class);
         var impl = new com.joykit.modular.auth.service.impl.AuthServiceImpl(
-                authMapper, userMapper,
+                authMapper, userAccountMapper, userMapper,
                 new com.joykit.modular.auth.mapping.AuthMapping(), mock(com.joykit.modular.auth.service.JwtTokens.class),
                 mock(com.joykit.modular.auth.service.RedisSessions.class));
 
         assertThrows(com.joykit.common.exception.BusinessException.class,
                 () -> impl.register("taken", "TestPassword123"));
         verify(userMapper, never()).insert(any(com.joykit.modular.user.po.UserPO.class));
-        verify(authMapper, never()).insertAccount(anyString(), anyLong());
+        verify(userAccountMapper, never()).insert(any(com.joykit.modular.auth.po.UserAccountPO.class));
     }
 }

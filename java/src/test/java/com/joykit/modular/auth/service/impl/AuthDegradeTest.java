@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.joykit.modular.auth.mapper.AuthMapper;
+import com.joykit.modular.auth.mapper.UserAccountMapper;
 import com.joykit.modular.auth.mapping.AuthMapping;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.JwtTokens;
@@ -29,8 +30,9 @@ import org.springframework.data.redis.RedisConnectionFailureException;
 
 class AuthDegradeTest {
     private final RedisSessions sessions = mock(RedisSessions.class);
-    private final AuthServiceImpl service = new AuthServiceImpl(mock(AuthMapper.class), mock(UserMapper.class),
-            new AuthMapping(), new JwtTokens(Base64.getEncoder().encodeToString(new byte[32])), sessions);
+    private final AuthServiceImpl service = new AuthServiceImpl(mock(AuthMapper.class), mock(UserAccountMapper.class),
+            mock(UserMapper.class), new AuthMapping(),
+            new JwtTokens(Base64.getEncoder().encodeToString(new byte[32])), sessions);
     private final MutableClock clock = new MutableClock();
     private final AuthService.Identity identity = new AuthService.Identity(1, "alice", "Alice", "WEB");
     private final String token;

@@ -16,10 +16,6 @@ public interface AuthMapper {
             """)
     UserPO findByAccount(@Param("account") String account);
 
-    /** 注册时先占住账号：映射表主键冲突会抛 DuplicateKeyException（数据库级并发保护） */
-    @Insert("INSERT INTO user_account(account_key, user_id) VALUES (lower(#{account}), #{userId})")
-    int insertAccount(@Param("account") String account, @Param("userId") long userId);
-
     @Select("SELECT * FROM \"user\" WHERE id=#{id} AND status=1")
     UserPO findEnabledUser(@Param("id") long id);
 
