@@ -1,5 +1,6 @@
 package com.joykit.modular.auth.service;
 
+import com.joykit.common.constants.AuthConstants;
 import com.joykit.common.exception.BusinessException;
 import java.time.Duration;
 import org.slf4j.Logger;
@@ -19,14 +20,14 @@ import org.springframework.stereotype.Component;
 public class LoginRateLimiter {
     private static final Logger LOG = LoggerFactory.getLogger(LoginRateLimiter.class);
 
-    static final int LOGIN_IP_LIMIT = 10;
-    static final Duration LOGIN_IP_WINDOW = Duration.ofMinutes(1);
-    static final int FAIL_LOCK_THRESHOLD = 5;
-    static final Duration FAIL_LOCK_WINDOW = Duration.ofMinutes(15);
-    static final int REGISTER_IP_LIMIT = 5;
-    static final Duration REGISTER_IP_WINDOW = Duration.ofHours(1);
+    static final int LOGIN_IP_LIMIT = AuthConstants.LOGIN_IP_LIMIT;
+    static final Duration LOGIN_IP_WINDOW = AuthConstants.LOGIN_IP_WINDOW;
+    static final int FAIL_LOCK_THRESHOLD = AuthConstants.FAIL_LOCK_THRESHOLD;
+    static final Duration FAIL_LOCK_WINDOW = AuthConstants.FAIL_LOCK_WINDOW;
+    static final int REGISTER_IP_LIMIT = AuthConstants.REGISTER_IP_LIMIT;
+    static final Duration REGISTER_IP_WINDOW = AuthConstants.REGISTER_IP_WINDOW;
     /** Redis 告警的抑制窗口，避免停机期间每个请求都打一条日志 */
-    private static final long WARN_SUPPRESS_MS = 10_000;
+    private static final long WARN_SUPPRESS_MS = AuthConstants.WARN_SUPPRESS_WINDOW.toMillis();
 
     private final StringRedisTemplate redis;
     private volatile long warnSuppressUntil;

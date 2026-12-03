@@ -36,9 +36,9 @@ class RefreshTest {
                 .thenReturn(RedisSessions.Rotation.ROTATED, RedisSessions.Rotation.NOT_FOUND);
         var result = service.refresh(token);
         assertNotNull(result);
-        assertEquals(deadline, result.refreshExpiresAt());
-        assertEquals(deadline, result.expiresAt());
-        assertNotNull(jwt.verify(result.token(), "access"));
+        assertEquals(deadline, result.refreshTokenExpiresAt());
+        assertEquals(deadline, result.accessTokenExpiresAt());
+        assertNotNull(jwt.verify(result.accessToken(), "access"));
         assertNull(service.refresh(token));
     }
 

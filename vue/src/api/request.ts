@@ -22,7 +22,7 @@ request.interceptors.request.use(async (config) => {
 request.interceptors.response.use(
   (response) => {
     if (/\/auth\/(login|refresh)(?:\?|$)/.test(response.config.url || '')) {
-      accessToken = response.data?.data?.token || null
+      accessToken = response.data?.data?.accessToken || null
       currentUser.value = response.data?.data?.user || null
     }
     if (/\/auth\/logout(?:\?|$)/.test(response.config.url || '')) {
@@ -53,7 +53,7 @@ request.interceptors.response.use(
 export function refreshAccess() {
   if (!refreshing) {
     refreshing = refreshClient.post('/auth/refresh').then((response) => {
-      accessToken = response.data?.data?.token || null
+      accessToken = response.data?.data?.accessToken || null
       if (!accessToken) throw new Error('刷新响应缺少访问凭证')
       currentUser.value = response.data?.data?.user || null
     }).catch((error) => {

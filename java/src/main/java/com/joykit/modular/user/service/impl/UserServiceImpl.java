@@ -2,6 +2,7 @@ package com.joykit.modular.user.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.joykit.common.constants.UserConstants;
 import com.joykit.common.exception.BusinessException;
 import com.joykit.common.result.PageResult;
 import com.joykit.common.result.Result;
@@ -29,23 +30,20 @@ import org.springframework.util.StringUtils;
 public class UserServiceImpl implements UserService {
     private final UserMapper userMapper;
     private final UserMapping userMapping;
-    /** 全部删除时每批的行数，用来控制单个事务的大小和持锁时间 */
-    private static final int DELETE_ALL_BATCH_SIZE = 5000;
-    /** 深分页会让 OFFSET 扫过并丢弃前面所有行，页码超限直接拒绝。10 万页足够覆盖百万行 x 每页 20 条的场景 */
-    private static final int MAX_PAGE_INDEX = 100_000;
-    /** trigram 索引能生效的最短关键词长度（字符数） */
-    private static final int TRIGRAM_MIN_CHARS = 3;
-    /** 短关键词搜索的单条语句超时：这类搜索没有索引可用 */
-    private static final int SHORT_KEYWORD_TIMEOUT_MS = 5_000;
+    private static final int DELETE_ALL_BATCH_SIZE = UserConstants.DELETE_ALL_BATCH_SIZE;
+    private static final int MAX_PAGE_INDEX = UserConstants.MAX_PAGE_INDEX;
+    private static final int TRIGRAM_MIN_CHARS = UserConstants.TRIGRAM_MIN_CHARS;
+    private static final int SHORT_KEYWORD_TIMEOUT_MS = UserConstants.SHORT_KEYWORD_TIMEOUT_MS;
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Result<PageResult<UserVO>> findPage(UserQueryDTO dto) {
         if (dto.getPageIndex() == null || dto.getPageSize() == null
                 || dto.getPageIndex() < 1 || dto.getPageIndex() > MAX_PAGE_INDEX
-                || dto.getPageSize() < 1 || dto.getPageSize() > 1000) {
+                || dto.getPageSize() < 1 || dto.getPageSize() > UserConstants.MAX_PAGE_SIZE) {
             throw new BusinessException(BusinessException.Kind.VALIDATION,
-                    "页码必须在 1 到 " + MAX_PAGE_INDEX + " 之间，每页条数必须在 1 到 1000 之间");
+                    "页码必须在 1 到 " + MAX_PAGE_INDEX + " 之间，每页条数必须在 1 到 "
+                            + UserConstants.MAX_PAGE_SIZE + " 之间");
         }
         String keyword = dto.getKeyword() == null ? "" : dto.getKeyword().trim();
         if (keyword.length() > 100) {

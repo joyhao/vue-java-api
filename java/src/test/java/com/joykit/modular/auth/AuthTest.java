@@ -33,7 +33,7 @@ class AuthTest {
         assertTrue(cookie.contains("HttpOnly"));
         assertTrue(cookie.contains("Max-Age="));
         assertFalse(cookie.contains("test-token"));
-        assertEquals("test-token", result.getData().token());
+        assertEquals("test-token", result.getData().accessToken());
         assertNull(result.getData().refreshToken());
     }
 
@@ -46,7 +46,7 @@ class AuthTest {
         var response = new org.springframework.mock.web.MockHttpServletResponse();
         var result = new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class)).login(new com.joykit.modular.auth.dto.LoginDTO("test", "password", AuthService.ClientType.APP), new MockHttpServletRequest(), response);
         assertNull(response.getHeader("Set-Cookie"));
-        assertEquals("app-token", result.getData().token());
+        assertEquals("app-token", result.getData().accessToken());
         assertEquals(200, response.getStatus());
     }
 

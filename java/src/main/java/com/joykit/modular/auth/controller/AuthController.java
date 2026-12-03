@@ -79,10 +79,10 @@ public class AuthController {
         boolean web = "WEB".equals(login.user().clientType());
         if (web) {
             if (login.refreshToken() != null) response.addHeader(HttpHeaders.SET_COOKIE, refreshCookieHeader(login.refreshToken(),
-                    Math.max(0, java.time.Duration.between(java.time.Instant.now(), login.refreshExpiresAt()).getSeconds()), request));
+                    Math.max(0, java.time.Duration.between(java.time.Instant.now(), login.refreshTokenExpiresAt()).getSeconds()), request));
         }
-        return Result.success(new LoginVO(login.user(), login.token(), login.expiresAt(),
-                web ? null : login.refreshToken(), login.refreshExpiresAt()));
+        return Result.success(new LoginVO(login.user(), login.accessToken(), login.accessTokenExpiresAt(),
+                web ? null : login.refreshToken(), login.refreshTokenExpiresAt()));
     }
 
     @Operation(summary = "获取当前登录用户")

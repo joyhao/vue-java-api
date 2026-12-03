@@ -1,5 +1,6 @@
 package com.joykit.modular.auth.service;
 
+import com.joykit.common.constants.AuthConstants;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -42,7 +43,7 @@ public class JwtTokens {
     }
 
     public Claims verify(String token, String type) {
-        if (token == null || token.length() > 4096) return null;
+        if (token == null || token.length() > AuthConstants.MAX_TOKEN_LENGTH) return null;
         try {
             SignedJWT jwt = SignedJWT.parse(token);
             if (!JWSAlgorithm.HS256.equals(jwt.getHeader().getAlgorithm()) || !jwt.verify(new MACVerifier(key))) return null;
@@ -51,7 +52,7 @@ public class JwtTokens {
             if (!ISSUER.equals(claims.getIssuer()) || !claims.getAudience().contains("joykit")
                     || !type.equals(claims.getStringClaim("token_type")) || claims.getExpirationTime() == null
                     || !claims.getExpirationTime().toInstant().isAfter(now) || claims.getIssueTime() == null
-                    || claims.getIssueTime().toInstant().isAfter(now.plusSeconds(30))) return null;
+                    || claims.getIssueTime().toInstant().isAfter(now.plus(AuthConstants.JWT_ISSUE_SKEW))) return null;
             String client = claims.getStringClaim("client_type");
             AuthService.ClientType.valueOf(client);
             var user = new AuthService.Identity(Long.parseLong(claims.getSubject()), claims.getStringClaim("account"), claims.getStringClaim("name"), client);
