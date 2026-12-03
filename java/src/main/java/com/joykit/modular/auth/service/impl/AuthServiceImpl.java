@@ -118,6 +118,17 @@ public class AuthServiceImpl implements AuthService {
         return login;
     }
 
+
+    /**
+     * 校验访问令牌（access token）并取出令牌对应的用户身份，供 /auth/me 等需要登录态的接口使用。
+     *
+     * <p>校验内容：JWT 签名、issuer/audience、token_type、过期时间、签发时间；
+     * 还会检查 Redis 会话是否仍然有效（除非处于 Redis 降级窗口），以及本机登出名单。
+     *
+     * @param token 前端在 Authorization: Bearer 头里携带的访问令牌
+     * @return 校验通过返回用户身份（id/account/name/clientType）；令牌无效、已过期、
+     *         会话已吊销或用户已登出时返回 null，调用方据此判定为未登录
+     */
     @Override
     public Identity authenticate(String token) {
         var claims = jwtTokens.verify(token, "access");
