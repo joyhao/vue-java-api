@@ -3,7 +3,9 @@ package com.joykit.modular.auth;
 import com.joykit.common.exception.GlobalExceptionHandler;
 import com.joykit.modular.auth.controller.AuthController;
 import com.joykit.modular.auth.service.AuthService;
+import com.joykit.modular.auth.service.LoginRateLimiter;
 import com.joykit.modular.auth.service.PasswordHasher;
+import com.joykit.modular.auth.service.impl.TestTransactions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -19,22 +21,36 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class RegisterTest {
     private AuthService service;
+    private LoginRateLimiter limiter;
     private MockMvc mvc;
+    private static final String VALID_BODY =
+            "{\"account\":\"test_user\",\"password\":\"TestPassword123\",\"confirmPassword\":\"TestPassword123\"}";
 
     @BeforeEach
     void setup() {
         service = mock(AuthService.class);
-        mvc = MockMvcBuilders.standaloneSetup(
-                        new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class)))
+        limiter = mock(LoginRateLimiter.class);
+        mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, limiter))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
 
     @Test
     void registrationSucceeds() throws Exception {
-        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"account\":\"test_user\",\"password\":\"TestPassword123\",\"confirmPassword\":\"TestPassword123\"}"))
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.data").value(true));
+        // 注册每次要跑 PBKDF2，必须先过 IP 限流再进业务
+        verify(limiter).checkRegisterAllowed("127.0.0.1");
         verify(service).register("test_user", "TestPassword123");
+    }
+
+    @Test
+    void rateLimitedRegistrationNeverReachesService() throws Exception {
+        doThrow(new com.joykit.common.exception.BusinessException(
+                com.joykit.common.exception.BusinessException.Kind.RATE_LIMITED, "注册过于频繁，请稍后再试"))
+                .when(limiter).checkRegisterAllowed("127.0.0.1");
+        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
+                .andExpect(status().isTooManyRequests());
+        verifyNoInteractions(service);
     }
 
     @Test
@@ -42,7 +58,7 @@ class RegisterTest {
         doThrow(new DuplicateKeyException("duplicate key violates user_account_pkey")).when(service).register(anyString(), anyString());
         mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"account\":\"test_user\",\"password\":\"TestPassword123\",\"confirmPassword\":\"TestPassword123\"}"))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value("账号已存在1"));
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value("账号已存在"));
     }
 
     @Test
@@ -76,7 +92,7 @@ class RegisterTest {
         var impl = new com.joykit.modular.auth.service.impl.AuthServiceImpl(
                 authMapper, userAccountMapper, userMapper,
                 new com.joykit.modular.auth.mapping.AuthMapping(), mock(com.joykit.modular.auth.service.JwtTokens.class),
-                mock(com.joykit.modular.auth.service.RedisSessions.class));
+                mock(com.joykit.modular.auth.service.RedisSessions.class), TestTransactions.local());
         impl.register("test_user", "TestPassword123");
         var user = ArgumentCaptor.forClass(com.joykit.modular.user.po.UserPO.class);
         verify(userMapper).insert(user.capture());
@@ -101,7 +117,7 @@ class RegisterTest {
         var impl = new com.joykit.modular.auth.service.impl.AuthServiceImpl(
                 authMapper, userAccountMapper, userMapper,
                 new com.joykit.modular.auth.mapping.AuthMapping(), mock(com.joykit.modular.auth.service.JwtTokens.class),
-                mock(com.joykit.modular.auth.service.RedisSessions.class));
+                mock(com.joykit.modular.auth.service.RedisSessions.class), TestTransactions.local());
 
         assertThrows(com.joykit.common.exception.BusinessException.class,
                 () -> impl.register("taken", "TestPassword123"));

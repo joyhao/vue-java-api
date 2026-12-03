@@ -1,6 +1,7 @@
 package com.joykit.modular.auth.service.impl;
 
 import com.joykit.common.constants.AuthConstants;
+import com.joykit.common.exception.BusinessException;
 import com.joykit.modular.auth.mapper.AuthMapper;
 import com.joykit.modular.auth.mapper.UserAccountMapper;
 import com.joykit.modular.auth.mapping.AuthMapping;
@@ -19,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static java.util.UUID.randomUUID;
 
@@ -31,28 +33,41 @@ public class AuthServiceImpl implements AuthService {
     private final AuthMapping authMapping;
     private final com.joykit.modular.auth.service.JwtTokens jwtTokens;
     private final com.joykit.modular.auth.service.RedisSessions sessions;
+    private final TransactionTemplate transaction;
     private final String dummyHash = PasswordHasher.hash("not-a-real-user-password");
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AuthServiceImpl.class);
     /**
      * 本机登出名单超过这个条数时清理一次
      */
     private static final int LOCAL_REVOKE_LIMIT = AuthConstants.LOCAL_REVOKE_LIMIT;
-    /** 降级截止时刻：Redis 不可用后到这个时刻前只校验访问凭证、不查会话 */
-    private volatile Instant redisDownUntil = Instant.EPOCH;
     /**
-     * Redis 不可用期间在本机登出的会话（sid -> 凭证过期时间），降级放行时仍然拒绝
+     * 降级截止时刻：Redis 不可用后到这个时刻前只校验访问凭证、不查会话
      */
-    private final ConcurrentHashMap<String, Instant> revokedLocally = new ConcurrentHashMap<>();
+    private volatile Instant redisDownUntil = Instant.EPOCH;
+
+    /**
+     * Redis 不可用期间在本机登出的会话（sid -> 用户与旧凭证过期时间）。
+     * 降级放行时仍然拒绝，等 Redis 恢复后再补发吊销。
+     */
+    private record LocalRevoke(Identity user, Instant deadline) {
+    }
+
+    private final ConcurrentHashMap<String, LocalRevoke> revokedLocally = new ConcurrentHashMap<>();
 
     @Override
-    @org.springframework.transaction.annotation.Transactional
     public void register(String account, String password) {
-        // 应用层预检查：常规重复账号免跑密码哈希；并发冲突由下面映射表主键兜底
+        // 查重和 PBKDF2 都放在事务外：进事务的那一刻就会占用数据库连接，
+        // 而密码哈希要跑几十万次迭代，放在事务里会让匿名注册请求把连接池占满。
         if (authMapper.findByAccount(account) != null) {
-            throw new com.joykit.common.exception.BusinessException(
-                    com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在2");
+            throw new BusinessException(
+                    BusinessException.Kind.CONFLICT, "账号已存在");
         }
         String passwordHash = PasswordHasher.hash(password);
+        // 只有两条写入在事务里：映射表主键冲突时用户的插入一并回滚
+        transaction.executeWithoutResult(status -> insertUser(account, passwordHash));
+    }
+
+    private void insertUser(String account, String passwordHash) {
         UserPO user = new UserPO();
         user.setAccount(account);
         user.setName(account);
@@ -66,7 +81,6 @@ public class AuthServiceImpl implements AuthService {
         userAccount.setAccountKey(account.toLowerCase(java.util.Locale.ROOT));
         userAccount.setUserId(user.getId());
         userAccountMapper.insert(userAccount);
-
     }
 
     @Override
@@ -128,7 +142,10 @@ public class AuthServiceImpl implements AuthService {
 
         try {
             // 4. 正常路径：会话被登出/吊销后 active 为 false，拒绝访问
-            return sessions.active(verified.user(), verified.sessionId()) ? verified.user() : null;
+            boolean active = sessions.active(verified.user(), verified.sessionId());
+            // 能连上 Redis 说明已恢复：把故障期间只记在本机的登出补发过去
+            flushLocalRevokes();
+            return active ? verified.user() : null;
         } catch (DataAccessException exception) {
             // 5. Redis 不可用：开启降级窗口，期间只验凭证不查会话。
             //    代价是窗口内被吊销的会话仍会被接受，但 access token 本身会过期，风险有限。
@@ -145,14 +162,31 @@ public class AuthServiceImpl implements AuthService {
         if (verified == null) return;
         try {
             sessions.revoke(verified.user(), verified.sessionId());
-        } catch (org.springframework.dao.DataAccessException exception) {
-            // Redis 不可用时登出只在本机生效，避免降级期间已登出的凭证仍被接受
-            LOG.warn("Redis 不可用，登出仅在本机生效", exception);
-            revokedLocally.put(verified.sessionId(), verified.expiresAt());
-            // 条目要等凭证过期才失效，长时间不可用时清理一下已过期的
+            flushLocalRevokes();
+        } catch (DataAccessException exception) {
+            // Redis 不可用时登出先记在本机：降级放行、刷新令牌都认这份名单，等 Redis 恢复后再补发吊销
+            LOG.warn("Redis 不可用，登出暂记本机，Redis 恢复后补发", exception);
+            revokedLocally.put(verified.sessionId(), new LocalRevoke(verified.user(), verified.expiresAt()));
+            // 名单过长时清理旧凭证已过期的条目，避免长时间不可用把内存撑大
             if (revokedLocally.size() > LOCAL_REVOKE_LIMIT) {
-                revokedLocally.values().removeIf(deadline -> deadline.isBefore(Instant.now()));
+                revokedLocally.values().removeIf(revoke -> revoke.deadline().isBefore(Instant.now()));
             }
+        }
+    }
+
+    /**
+     * 把故障期间只记在本机的登出补发到 Redis；Redis 仍不可用时保留剩余条目，下次再试
+     */
+    private void flushLocalRevokes() {
+        if (revokedLocally.isEmpty()) return;
+        try {
+            for (var iterator = revokedLocally.entrySet().iterator(); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                sessions.revoke(entry.getValue().user(), entry.getKey());
+                iterator.remove();
+            }
+        } catch (DataAccessException exception) {
+            LOG.warn("Redis 仍不可用，本机登出名单稍后继续补发", exception);
         }
     }
 
@@ -160,10 +194,13 @@ public class AuthServiceImpl implements AuthService {
     public Login refresh(String refreshToken) {
         var verified = jwtTokens.verify(refreshToken, "refresh");
         if (verified == null) return null;
+        // Redis 故障期间登出的会话在 Redis 里还没被吊销，不拦的话可以借刷新拿到新的访问凭证
+        if (revokedLocally.containsKey(verified.sessionId())) return null;
         UserPO user = authMapper.findEnabledUser(verified.user().id());
         if (user == null) return null;
         var login = issue(authMapping.poToIdentity(user, verified.user().clientType()), verified.expiresAt(), verified.sessionId());
         Rotation rotation = sessions.rotate(login.user(), verified.sessionId(), refreshToken, login.refreshToken());
+        flushLocalRevokes();
         if (rotation == Rotation.REPLAYED) {
             // 旧 refresh token 被重放：脚本已把整个会话吊销，持有者和真正用户都要重新登录
             LOG.warn("refresh token 重放，会话已吊销：userId={} clientType={}", user.getId(), verified.user().clientType());

@@ -50,13 +50,20 @@ request.interceptors.response.use(
   },
 )
 
+async function rotateRefreshToken() {
+  const response = await refreshClient.post('/auth/refresh')
+  accessToken = response.data?.data?.accessToken || null
+  if (!accessToken) throw new Error('刷新响应缺少访问凭证')
+  currentUser.value = response.data?.data?.user || null
+}
+
 export function refreshAccess() {
   if (!refreshing) {
-    refreshing = refreshClient.post('/auth/refresh').then((response) => {
-      accessToken = response.data?.data?.accessToken || null
-      if (!accessToken) throw new Error('刷新响应缺少访问凭证')
-      currentUser.value = response.data?.data?.user || null
-    }).catch((error) => {
+    // 刷新令牌是一次性的：同一个令牌被提交两次，服务端会判定为泄露并吊销整个会话。
+    // refreshing 只能拦住当前标签页；多个标签页同时刷新时用 Web Locks 跨标签页排队，
+    // 后到的标签页拿到锁时 cookie 已经换成了新令牌，不会再提交旧的那一个。
+    const request = 'locks' in navigator ? navigator.locks.request('joykit:auth-refresh', rotateRefreshToken) : rotateRefreshToken()
+    refreshing = request.catch((error) => {
       accessToken = null
       throw error
     }).finally(() => { refreshing = null })

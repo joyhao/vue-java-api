@@ -6,6 +6,7 @@ import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.JwtTokens;
 import com.joykit.modular.auth.service.RedisSessions;
 import com.joykit.modular.auth.service.impl.AuthServiceImpl;
+import com.joykit.modular.auth.service.impl.TestTransactions;
 import com.joykit.modular.user.mapper.UserMapper;
 import com.joykit.modular.user.po.UserPO;
 import java.time.Instant;
@@ -26,7 +27,7 @@ class RefreshTest {
         var mapper = mock(AuthMapper.class);
         var jwt = codec();
         var sessions = mock(com.joykit.modular.auth.service.RedisSessions.class);
-        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions);
+        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions, TestTransactions.local());
         Instant deadline = Instant.now().plusSeconds(600).truncatedTo(ChronoUnit.SECONDS);
         UserPO user = new UserPO();
         user.setId(1L); user.setAccount("test"); user.setName("Test");
@@ -47,7 +48,7 @@ class RefreshTest {
         var mapper = mock(AuthMapper.class);
         var jwt = codec();
         var sessions = mock(RedisSessions.class);
-        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions);
+        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions, TestTransactions.local());
         String token = jwt.issue(identity, "refresh", Instant.now().plusSeconds(600));
         when(mapper.findEnabledUser(1)).thenReturn(storedUser());
         // 脚本在检测到重放时已经删掉了会话，服务层只需拒绝、不能再发新凭证
@@ -62,7 +63,7 @@ class RefreshTest {
         var mapper = mock(AuthMapper.class);
         var jwt = codec();
         var sessions = mock(RedisSessions.class);
-        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions);
+        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions, TestTransactions.local());
         String token = jwt.issue(identity, "refresh", Instant.now().plusSeconds(600));
         when(mapper.findEnabledUser(1)).thenReturn(storedUser());
         // 刷新必须写 Redis：无法降级，否则旧凭证得不到轮换
@@ -97,7 +98,7 @@ class RefreshTest {
         var mapper = mock(AuthMapper.class);
         var jwt = codec();
         var sessions = mock(com.joykit.modular.auth.service.RedisSessions.class);
-        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions);
+        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions, TestTransactions.local());
         String access = jwt.issue(identity, "access", Instant.now().plusSeconds(600));
         when(sessions.active(eq(identity), anyString())).thenReturn(true, false);
         assertEquals(identity, service.authenticate(access));

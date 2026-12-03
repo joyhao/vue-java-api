@@ -3,17 +3,21 @@ package com.joykit.modular.auth.service;
 import com.joykit.common.constants.AuthConstants;
 import com.joykit.common.exception.BusinessException;
 import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 /**
- * 登录 / 注册限流，防匿名接口被用来打满 CPU（每次登录都执行 PBKDF2）和爆破密码。
- * 计数器存 Redis，两个维度：
- * - IP 维度滑动窗口：限制单位时间内的尝试次数；
- * - 账号维度失败锁定：连续失败达到阈值后一段时间内直接拒绝。
+ * 登录 / 注册限流，防匿名接口被用来打满 CPU（每次登录或注册都执行 PBKDF2）和爆破密码。
+ * 计数器存 Redis，三个维度：
+ * - 登录 IP 固定窗口：窗口内超过尝试次数就拒绝，到窗口结束才清零；
+ * - 登录账号失败锁定：连续失败达到阈值后一段时间内直接拒绝；
+ * - 注册 IP 固定窗口：限制单位时间内的注册次数。
  * Redis 不可用时放行（fail-open）：限流是附加防护，不能反过来把登录打成不可用。
  */
 @Component
@@ -28,6 +32,16 @@ public class LoginRateLimiter {
     static final Duration REGISTER_IP_WINDOW = AuthConstants.REGISTER_IP_WINDOW;
     /** Redis 告警的抑制窗口，避免停机期间每个请求都打一条日志 */
     private static final long WARN_SUPPRESS_MS = AuthConstants.WARN_SUPPRESS_WINDOW.toMillis();
+
+    /**
+     * 计数并在首次计数时设置过期时间。INCR 和 EXPIRE 放在同一个脚本里：
+     * 分两条命令发送的话，中间进程挂掉或连接断开，会留下一个永不过期的 key，账号被永久锁定。
+     */
+    private static final DefaultRedisScript<Long> ATTEMPT = new DefaultRedisScript<>("""
+            local count = redis.call('INCR', KEYS[1])
+            if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+            return count
+            """, Long.class);
 
     private final StringRedisTemplate redis;
     private volatile long warnSuppressUntil;
@@ -54,7 +68,7 @@ public class LoginRateLimiter {
     }
 
     /** 登录失败后调用：累计该账号的失败次数 */
-    public void recordLoginFailure(String ip, String account) {
+    public void recordLoginFailure(String account) {
         try {
             attempt(failKey(account), FAIL_LOCK_WINDOW);
         } catch (DataAccessException exception) {
@@ -62,7 +76,7 @@ public class LoginRateLimiter {
         }
     }
 
-    /** 登录成功后调用：清空失败计数，重新计下次数 */
+    /** 登录成功后调用：清空失败计数 */
     public void recordLoginSuccess(String account) {
         try {
             redis.delete(failKey(account));
@@ -83,10 +97,9 @@ public class LoginRateLimiter {
         }
     }
 
-    /** 计数一次，并在首次计数时设置过期时间（窗口内不再重置） */
+    /** 计数一次；窗口从首次计数开始算，期间不再续期 */
     private long attempt(String key, Duration window) {
-        Long count = redis.opsForValue().increment(key);
-        if (count != null && count == 1L) redis.expire(key, window);
+        Long count = redis.execute(ATTEMPT, List.of(key), String.valueOf(window.toSeconds()));
         return count == null ? 0L : count;
     }
 
@@ -106,7 +119,14 @@ public class LoginRateLimiter {
         LOG.warn("Redis 不可用，登录限流暂时失效（放行）", exception);
     }
 
-    private static String failKey(String account) { return "joykit:auth:rl:fail:" + account.toLowerCase(); }
+    /**
+     * 账号去空白并按固定规则转小写：登录查询用的是 trim 后的账号，
+     * 这里若用原始入参，" alice" 和 "alice" 会被算成两个账号，失败锁定就绕过了。
+     * 指定 Locale.ROOT 是因为系统 locale 会改变大小写转换结果（如土耳其语的 I）。
+     */
+    private static String failKey(String account) {
+        return "joykit:auth:rl:fail:" + account.trim().toLowerCase(Locale.ROOT);
+    }
 
     private static String loginIpKey(String ip) { return "joykit:auth:rl:login-ip:" + ip; }
 

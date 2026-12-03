@@ -28,14 +28,16 @@ public class AuthController {
     @Operation(summary = "注册账号")
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    public Result<Boolean> register(@Valid @RequestBody RegisterDTO body) {
+    public Result<Boolean> register(@Valid @RequestBody RegisterDTO body, HttpServletRequest request) {
+        // 注册是匿名接口且每次要跑 PBKDF2：先限流，再进业务
+        rateLimiter.checkRegisterAllowed(clientIp(request));
         try {
             auth.register(body.account(), body.password());
         } catch (org.springframework.dao.DuplicateKeyException exception) {
             Throwable cause = exception.getMostSpecificCause();
             if (cause.getMessage() != null && cause.getMessage().contains("user_account_pkey")) {
                 throw new com.joykit.common.exception.BusinessException(
-                        com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在1");
+                        com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在");
             }
             throw exception;
         }
@@ -46,16 +48,18 @@ public class AuthController {
     @PostMapping("/login")
     public Result<LoginVO> login(@Valid @RequestBody LoginDTO body, HttpServletRequest request,
                                  HttpServletResponse response) {
+        // 账号先 trim，限流和查询用同一个值：否则 " alice" 和 "alice" 会算成两个账号，失败锁定可被绕过
+        String account = body.account().trim();
         // 登录是匿名接口且每次要跑 PBKDF2：先限流（账号失败锁定 + IP 窗口），再进业务
-        rateLimiter.checkLoginAllowed(clientIp(request), body.account());
-        var login = auth.login(body.account(), body.password(), body.clientType());
+        rateLimiter.checkLoginAllowed(clientIp(request), account);
+        var login = auth.login(account, body.password(), body.clientType());
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         if (login == null) {
-            rateLimiter.recordLoginFailure(clientIp(request), body.account());
+            rateLimiter.recordLoginFailure(account);
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return Result.fail(401, "账号或密码错误，或账号已停用", null);
         }
-        rateLimiter.recordLoginSuccess(body.account());
+        rateLimiter.recordLoginSuccess(account);
         return loginResult(login, request, response);
     }
 

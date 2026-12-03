@@ -22,6 +22,7 @@ import com.joykit.modular.auth.service.JwtTokens;
 import com.joykit.modular.auth.service.PasswordHasher;
 import com.joykit.modular.auth.service.RedisSessions;
 import com.joykit.modular.auth.service.impl.AuthServiceImpl;
+import com.joykit.modular.auth.service.impl.TestTransactions;
 import com.joykit.modular.user.mapper.UserMapper;
 import com.joykit.modular.user.po.UserPO;
 import java.time.Instant;
@@ -36,7 +37,7 @@ class LoginServiceTest {
     private final RedisSessions sessions = mock(RedisSessions.class);
     private final AuthServiceImpl service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class),
             mock(UserMapper.class), new AuthMapping(),
-            new JwtTokens(Base64.getEncoder().encodeToString(new byte[32])), sessions);
+            new JwtTokens(Base64.getEncoder().encodeToString(new byte[32])), sessions, TestTransactions.local());
     private final UserPO user = new UserPO();
 
     @BeforeEach
