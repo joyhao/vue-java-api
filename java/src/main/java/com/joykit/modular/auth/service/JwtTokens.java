@@ -11,6 +11,8 @@ import com.nimbusds.jwt.SignedJWT;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -35,7 +37,9 @@ public class JwtTokens {
         var claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience("joykit")
                 .subject(Long.toString(user.id())).issueTime(new Date()).expirationTime(Date.from(expires))
                 .jwtID(UUID.randomUUID().toString()).claim("token_type", type).claim("sid", sessionId)
-                .claim("account", user.account()).claim("name", user.name()).claim("client_type", user.clientType()).build();
+                .claim("account", user.account()).claim("name", user.name()).claim("client_type", user.clientType())
+                // 只放角色编码不放权限集合：角色只有几个，权限可能有上百个，令牌体积不随权限数量增长
+                .claim("roles", List.copyOf(user.roles())).build();
         var jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
         try {
             jwt.sign(new MACSigner(key));
@@ -56,7 +60,9 @@ public class JwtTokens {
                     || claims.getIssueTime().toInstant().isAfter(now.plus(AuthConstants.JWT_ISSUE_SKEW))) return null;
             String client = claims.getStringClaim("client_type");
             AuthService.ClientType.valueOf(client);
-            var user = new AuthService.Identity(Long.parseLong(claims.getSubject()), claims.getStringClaim("account"), claims.getStringClaim("name"), client);
+            List<String> roles = claims.getStringListClaim("roles");
+            var user = new AuthService.Identity(Long.parseLong(claims.getSubject()), claims.getStringClaim("account"),
+                    claims.getStringClaim("name"), client, roles == null ? Set.of() : Set.copyOf(roles));
             String sid = claims.getStringClaim("sid");
             if (sid == null || sid.isBlank()) return null;
             return new VerifiedToken(user, claims.getExpirationTime().toInstant(), sid);

@@ -12,11 +12,24 @@ import java.util.List;
 public interface UserMapper extends BaseMapper<UserPO> {
 
     /**
-     * 删除任意一批行，返回本批删除的行数；表已删空时返回 0。
-     * 哈希分区后 ctid 只在单个分区内唯一，不能再用 ctid 定位，改按 id 升序删。
+     * 按 id 升序取一批行的主键；表已删空时返回空列表。
+     * 调用方先用它拿到这一批 id（逐个吊销会话），再按同一批 id 调 deleteChunk，
+     * 这样被吊销会话的和被删除的一定是同一批用户。
      */
-    @Delete("DELETE FROM public.\"user\" WHERE id IN (SELECT id FROM public.\"user\" ORDER BY id LIMIT #{batchSize})")
-    int deleteChunk(@Param("batchSize") int batchSize);
+    @Select("SELECT id FROM public.\"user\" ORDER BY id LIMIT #{limit}")
+    List<Long> firstIds(@Param("limit") int limit);
+
+    /**
+     * 删除指定的一批行，返回本批实际删除的行数。ids 不能为空。
+     * 哈希分区后 ctid 只在单个分区内唯一，不能再用 ctid 定位，改按主键删。
+     */
+    @Delete("""
+            <script>
+            DELETE FROM public."user" WHERE id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    int deleteChunk(@Param("ids") List<Long> ids);
 
     /**
      * 用统计信息估算表行数（ANALYZE 之后误差很小），纳秒级返回。

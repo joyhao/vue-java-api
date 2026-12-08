@@ -27,7 +27,7 @@ class AuthTest {
                 .thenReturn(new AuthService.Login(user, "test-token", Instant.now().plusSeconds(1800),
                         "test-refresh-token", Instant.now().plusSeconds(86400)));
         var response = new org.springframework.mock.web.MockHttpServletResponse();
-        var result = new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class)).login(new com.joykit.modular.auth.dto.LoginDTO("test", "password", null), new MockHttpServletRequest(), response);
+        var result = new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class), mock(com.joykit.modular.auth.service.PermissionCatalog.class)).login(new com.joykit.modular.auth.dto.LoginDTO("test", "password", null), new MockHttpServletRequest(), response);
         String cookie = response.getHeader("Set-Cookie");
         assertTrue(cookie.contains("joykit_refresh=test-refresh-token"));
         assertTrue(cookie.contains("HttpOnly"));
@@ -44,7 +44,7 @@ class AuthTest {
         when(service.login("test", "password", AuthService.ClientType.APP))
                 .thenReturn(new AuthService.Login(user, "app-token", Instant.now().plusSeconds(1800)));
         var response = new org.springframework.mock.web.MockHttpServletResponse();
-        var result = new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class)).login(new com.joykit.modular.auth.dto.LoginDTO("test", "password", AuthService.ClientType.APP), new MockHttpServletRequest(), response);
+        var result = new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class), mock(com.joykit.modular.auth.service.PermissionCatalog.class)).login(new com.joykit.modular.auth.dto.LoginDTO("test", "password", AuthService.ClientType.APP), new MockHttpServletRequest(), response);
         assertNull(response.getHeader("Set-Cookie"));
         assertEquals("app-token", result.getData().accessToken());
         assertEquals(200, response.getStatus());
@@ -56,7 +56,7 @@ class AuthTest {
         var request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer test-token");
         var response = new org.springframework.mock.web.MockHttpServletResponse();
-        new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class)).logout(request, response);
+        new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class), mock(com.joykit.modular.auth.service.PermissionCatalog.class)).logout(request, response);
         String cookie = response.getHeader("Set-Cookie");
         assertTrue(cookie.contains("joykit_refresh="));
         assertTrue(cookie.contains("Max-Age=0"));
@@ -67,7 +67,7 @@ class AuthTest {
     void invalidCredentialsReturnUnauthorized() {
         var service = mock(AuthService.class);
         var response = new org.springframework.mock.web.MockHttpServletResponse();
-        new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class)).login(new com.joykit.modular.auth.dto.LoginDTO("missing", "bad", null), new MockHttpServletRequest(), response);
+        new AuthController(service, mock(com.joykit.modular.auth.service.LoginRateLimiter.class), mock(com.joykit.modular.auth.service.PermissionCatalog.class)).login(new com.joykit.modular.auth.dto.LoginDTO("missing", "bad", null), new MockHttpServletRequest(), response);
         assertEquals(401, response.getStatus());
     }
 }

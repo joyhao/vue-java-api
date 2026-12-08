@@ -11,6 +11,8 @@ import lombok.Data;
 public class UserVO {
     @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
+    @Schema(description = "登录账号")
+    private String account;
     private String name;
     private String avatarUrl;
     private String email;

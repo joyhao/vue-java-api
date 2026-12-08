@@ -4,9 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.joykit.common.constants.UserConstants;
 import com.joykit.common.exception.BusinessException;
+import com.joykit.modular.auth.mapper.UserAccountMapper;
+import com.joykit.modular.auth.service.AuthService;
+import com.joykit.modular.auth.service.PasswordHasher;
 import com.joykit.common.result.PageResult;
 import com.joykit.common.result.Result;
 import com.joykit.modular.user.vo.UserDeleteVO;
+import com.joykit.modular.user.dto.UserCreateDTO;
 import com.joykit.modular.user.dto.UserQueryDTO;
 import com.joykit.modular.user.dto.UserSaveDTO;
 import com.joykit.modular.user.mapper.UserMapper;
@@ -23,13 +27,17 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 @Service
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
     private final UserMapper userMapper;
+    private final UserAccountMapper userAccountMapper;
     private final UserMapping userMapping;
+    private final AuthService auth;
+    private final TransactionTemplate transaction;
     private static final int DELETE_ALL_BATCH_SIZE = UserConstants.DELETE_ALL_BATCH_SIZE;
     private static final int MAX_PAGE_INDEX = UserConstants.MAX_PAGE_INDEX;
     private static final int TRIGRAM_MIN_CHARS = UserConstants.TRIGRAM_MIN_CHARS;
@@ -126,15 +134,26 @@ public class UserServiceImpl implements UserService {
         return Result.success(userMapping.poToVo(requireUser(id)));
     }
 
+    /**
+     * 不要给这个方法加 @Transactional：密码哈希要跑几十万次迭代，而事务一开始就占着数据库连接，
+     * 放在事务里的话几个并发新建请求就能把连接池占满。哈希在事务外算好，只有两条写入在事务里。
+     */
     @Override
-    @Transactional
-    public Result<UserVO> create(UserSaveDTO dto) {
+    public Result<UserVO> create(UserCreateDTO dto) {
         requirePhoneAvailable(dto.getPhone(), null);
-        UserPO po = userMapping.dtoToPo(dto);
+        String accountKey = UserAccountMapper.key(dto.getAccount());
+        // 先查一次给出明确的原因；并发时两个请求都可能查到“不存在”，由映射表主键兜底（见 write）
+        if (userAccountMapper.selectById(accountKey) != null) throw accountTaken();
+        UserPO po = userMapping.createToPo(dto);
+        po.setPasswordHash(PasswordHasher.hash(dto.getPassword()));
         Instant now = Instant.now();
         po.setCreatedAt(now);
         po.setUpdatedAt(now);
-        write(() -> userMapper.insert(po));
+        // 用户行和“账号 → 用户”的映射必须在同一个事务里：账号被别人抢先占用时，用户行一并回滚
+        transaction.executeWithoutResult(status -> {
+            write(() -> userMapper.insert(po));
+            write(() -> userAccountMapper.occupy(po.getId(), accountKey));
+        });
         return Result.success(userMapping.poToVo(requireUser(po.getId())));
     }
 
@@ -147,6 +166,11 @@ public class UserServiceImpl implements UserService {
         po.setId(id);
         po.setUpdatedAt(Instant.now());
         if (write(() -> userMapper.updateById(po)) == 0) throw notFound();
+        // 停用用户后吊销其会话（删除同理，见下面的 delete / deleteBatch / deleteAll）。
+        // 访问令牌的校验不读数据库，不会自己发现用户已经停用或被删除，
+        // 不主动吊销的话，对方手里的访问令牌最长还能用 30 分钟。
+        // 吊销放在数据库写入之后：Redis 不可用时异常冒出，事务回滚，数据库不变。
+        if (dto.getStatus() == 0) auth.revokeSessions(id);
         return Result.success(userMapping.poToVo(requireUser(id)));
     }
 
@@ -156,6 +180,7 @@ public class UserServiceImpl implements UserService {
         validateId(id);
         int count = write(() -> userMapper.deleteById(id));
         if (count == 0) throw notFound();
+        auth.revokeSessions(id);
         return Result.success(new UserDeleteVO(count));
     }
 
@@ -166,8 +191,11 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException(BusinessException.Kind.VALIDATION, "请选择 1 到 100 个用户");
         }
         ids.forEach(UserServiceImpl::validateId);
-        var query = new LambdaQueryWrapper<UserPO>().in(UserPO::getId, ids.stream().distinct().toList());
-        return Result.success(new UserDeleteVO(write(() -> userMapper.delete(query))));
+        List<Long> distinctIds = ids.stream().distinct().toList();
+        var query = new LambdaQueryWrapper<UserPO>().in(UserPO::getId, distinctIds);
+        int count = write(() -> userMapper.delete(query));
+        distinctIds.forEach(auth::revokeSessions);
+        return Result.success(new UserDeleteVO(count));
     }
 
     @Override
@@ -178,11 +206,15 @@ public class UserServiceImpl implements UserService {
         // 分批删除，每批各自提交：不要给这个方法加 @Transactional，否则会合并回一个大事务。
         // 中途失败时已删除的批次不会回滚，接口返回已删除的行数，可以重新执行。
         int deleted = 0;
-        int count;
-        do {
-            count = userMapper.deleteChunk(DELETE_ALL_BATCH_SIZE);
+        while (true) {
+            // 这个方法没有事务，吊销必须放在删除前面：Redis 不可用时这里抛异常，这一批一行都不会被删。
+            List<Long> ids = userMapper.firstIds(DELETE_ALL_BATCH_SIZE);
+            if (ids.isEmpty()) break;
+            ids.forEach(auth::revokeSessions);
+            int count = userMapper.deleteChunk(ids);
+            if (count == 0) break;
             deleted += count;
-        } while (count > 0);
+        }
         return Result.success(new UserDeleteVO(deleted));
     }
 
@@ -221,9 +253,17 @@ public class UserServiceImpl implements UserService {
         try {
             return action.get();
         } catch (DuplicateKeyException exception) {
-            throw new BusinessException(BusinessException.Kind.CONFLICT, "联系电话已被其他用户使用");
+            // 账号的唯一性由 user_account 的主键保证；用户表按 id 分区后没有其它唯一约束，撞上的是别的
+            String cause = exception.getMostSpecificCause().getMessage();
+            throw cause != null && cause.contains("user_account_pkey")
+                    ? accountTaken()
+                    : new BusinessException(BusinessException.Kind.CONFLICT, "联系电话已被其他用户使用");
         } catch (DataIntegrityViolationException exception) {
             throw new BusinessException(BusinessException.Kind.CONFLICT, "数据存在约束或关联，无法完成此操作");
         }
+    }
+
+    private static BusinessException accountTaken() {
+        return new BusinessException(BusinessException.Kind.CONFLICT, "账号已存在");
     }
 }

@@ -5,7 +5,6 @@ import com.joykit.common.exception.BusinessException;
 import com.joykit.modular.auth.mapper.AuthMapper;
 import com.joykit.modular.auth.mapper.UserAccountMapper;
 import com.joykit.modular.auth.mapping.AuthMapping;
-import com.joykit.modular.auth.po.UserAccountPO;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.PasswordHasher;
 import com.joykit.modular.auth.service.RedisSessions.Rotation;
@@ -13,8 +12,9 @@ import com.joykit.modular.user.mapper.UserMapper;
 import com.joykit.modular.user.po.UserPO;
 
 import java.time.Instant;
-
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import lombok.RequiredArgsConstructor;
@@ -76,11 +76,8 @@ public class AuthServiceImpl implements AuthService {
         user.setCreatedAt(Instant.now());
         user.setUpdatedAt(user.getCreatedAt());
         userMapper.insert(user);
-        // 写映射表占用账号：主键冲突会抛 DuplicateKeyException，由 controller 转成 409
-        UserAccountPO userAccount = new UserAccountPO();
-        userAccount.setAccountKey(account.toLowerCase(java.util.Locale.ROOT));
-        userAccount.setUserId(user.getId());
-        userAccountMapper.insert(userAccount);
+        // 占用账号：主键冲突会抛 DuplicateKeyException，由 controller 转成 409
+        userAccountMapper.occupy(user.getId(), account);
     }
 
     @Override
@@ -99,7 +96,7 @@ public class AuthServiceImpl implements AuthService {
 
         Instant now = Instant.now();
         String sid = randomUUID().toString();
-        Identity identity = authMapping.poToIdentity(user, clientType.name());
+        Identity identity = authMapping.poToIdentity(user, clientType.name(), rolesOf(user.getId()));
 
         var login = issue(identity, now.plus(AuthConstants.REFRESH_TOKEN_TTL), sid);
 
@@ -115,6 +112,12 @@ public class AuthServiceImpl implements AuthService {
         }
 
         return login;
+    }
+
+    /** 用户启用中的角色编码，写进令牌。签发时查一次库，之后每次鉴权都不用再查 */
+    private Set<String> rolesOf(long userId) {
+        List<String> codes = authMapper.selectRoleCodes(userId);
+        return codes == null ? Set.of() : Set.copyOf(codes);
     }
 
 
@@ -174,6 +177,12 @@ public class AuthServiceImpl implements AuthService {
         }
     }
 
+    @Override
+    public void revokeSessions(long userId) {
+        // 不走降级也不记本机名单：调用方正要停用或删除这个用户，吊销失败就必须让那次操作失败
+        sessions.revokeAll(userId);
+    }
+
     /**
      * 把故障期间只记在本机的登出补发到 Redis；Redis 仍不可用时保留剩余条目，下次再试
      */
@@ -202,7 +211,8 @@ public class AuthServiceImpl implements AuthService {
         if (user == null) return null;
 
 
-        var login = issue(authMapping.poToIdentity(user, verified.user().clientType()), verified.expiresAt(), verified.sessionId());
+        var login = issue(authMapping.poToIdentity(user, verified.user().clientType(), rolesOf(user.getId())),
+                verified.expiresAt(), verified.sessionId());
         // 刷新令牌轮换（原子 CAS）：把 Redis 会话里登记的旧令牌哈希换成新令牌哈希，返回值决定这次刷新的结局——
         // ROTATED   旧令牌匹配成功，已换新，可以发新凭证；
         // REPLAYED  旧令牌已被用过一次仍被提交，判定泄露，脚本已把整个会话吊销，必须重新登录；

@@ -3,6 +3,7 @@ package com.joykit.modular.auth.service;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.Instant;
+import java.util.Set;
 
 /**
  * 认证服务接口：只声明“能做什么”，具体实现在 {@link com.joykit.modular.auth.service.impl.AuthServiceImpl}。
@@ -23,7 +24,16 @@ public interface AuthService {
             @JsonIgnore long id, // 仅内部使用（JWT subject / 会话键），不返回给前端
             String account,
             String name,
-            String clientType) { }
+            String clientType,
+            /** 启用中的角色编码，签发时写进访问令牌；鉴权时按角色查权限缓存 */
+            Set<String> roles) {
+        /**
+         * 不带角色的简化构造器（用于没有角色信息的场景，例如单元测试）
+         */
+        public Identity(long id, String account, String name, String clientType) {
+            this(id, account, name, clientType, Set.of());
+        }
+    }
 
     /**
      * 登录 / 刷新的结果：身份 + 访问令牌 + 刷新令牌及各自的过期时刻
@@ -71,4 +81,13 @@ public interface AuthService {
      * 登出：吊销该令牌对应的会话
      */
     void logout(String token);
+
+    /**
+     * 吊销某个用户在所有客户端上的会话：用户被停用或删除时由用户模块调用。
+     *
+     * <p>authenticate 校验访问令牌时不读数据库，不会自己发现用户已经停用或被删除；
+     * 不主动吊销的话，对方手里的访问令牌最长还能用到过期（30 分钟）。
+     * Redis 不可用时抛 DataAccessException，调用方应让本次操作失败，不要跳过吊销继续改数据库。
+     */
+    void revokeSessions(long userId);
 }

@@ -40,6 +40,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import org.springframework.web.util.UriUtils;
@@ -59,6 +60,7 @@ public class VideoService {
 
     private final VideoMapper videoMapper;
     private final VideoMapping videoMapping;
+    private final TransactionTemplate transaction;
     private final Path thumbnailDirectory;
     private final String ffprobeExecutable;
     private final String ffmpegExecutable;
@@ -68,6 +70,7 @@ public class VideoService {
     public VideoService(
             VideoMapper videoMapper,
             VideoMapping videoMapping,
+            TransactionTemplate transaction,
             @Value("${app.video.root}") String videoRoot,
             @Value("${app.video.thumbnail-directory}") String thumbnailDirectory,
             @Value("${app.video.ffprobe-executable}") String ffprobeExecutable,
@@ -75,6 +78,7 @@ public class VideoService {
             @Value("${app.video.public-base-url}") String publicBaseUrl) {
         this.videoMapper = videoMapper;
         this.videoMapping = videoMapping;
+        this.transaction = transaction;
         this.videoRoot = Paths.get(videoRoot).normalize();
         this.thumbnailDirectory = Paths.get(thumbnailDirectory).toAbsolutePath().normalize();
         this.ffprobeExecutable = ffprobeExecutable;
@@ -108,7 +112,7 @@ public class VideoService {
      * 同步视频目录到数据库（增量同步，不是每次全量重建）。
      * <p>
      * 整体思路：
-     * 1. 扫描根目录，拿到所有视频文件的绝对路径（scanVideos）；
+     * 1. 扫描根目录，拿到所有视频文件的相对路径、文件名和大小（scanVideos）；
      * 2. 把库里现有记录读进 Map，key 是视频 id；
      * 3. 逐个文件处理：
      * - Map 里没有对应 id → 新文件，insert；
@@ -117,12 +121,18 @@ public class VideoService {
      * 4. 循环结束，Map 里剩下的就是“磁盘上已经没了”的记录 → 批量删除；
      * 5. 返回统计结果。
      *
-     * @Transactional：整个方法是一个事务，要么全部成功提交，要么失败整体回滚， 不会出现“加了一半、删了一半”的中间状态。
+     * 只有第 2 步起的数据库写入在一个事务里：要么全部成功提交，要么失败整体回滚，
+     * 不会出现“加了一半、删了一半”的中间状态。第 1 步的目录扫描放在事务外：
+     * 扫描可能要很久，包在事务里的话这段时间会一直占着一个数据库连接。
+     * 所以这里不能用 @Transactional，改用 TransactionTemplate 只包住写入部分。
      */
-    @Transactional
     public Result<VideoSyncVO> sync() {
-        // 1. 扫描视频目录，得到所有视频文件的绝对路径
-        List<Path> files = scanVideos();
+        // 1. 事务外扫描视频目录，文件名、相对路径和大小都在这一步读好
+        List<ScannedVideo> files = scanVideos();
+        return transaction.execute(status -> applySync(files));
+    }
+
+    private Result<VideoSyncVO> applySync(List<ScannedVideo> files) {
         // 本次同步统一用一个时间戳，保证同一批记录的时间一致
         Instant now = Instant.now();
 
@@ -137,20 +147,13 @@ public class VideoService {
         long inserted = 0;
         long updated = 0;
         // 3. 遍历磁盘上扫到的每个文件
-        for (Path path : files) {
+        for (ScannedVideo video : files) {
             // 相对根目录的路径，比如 "mv/电影.mp4"，同时用作生成 id 的依据
-            String relative = videoRoot.relativize(path).toString();
+            String relative = video.relativePath();
             // 用相对路径生成固定 UUID：同一文件每次同步 id 都一样，才能做到“增量”
             String id = idFor(relative);
-            String name = path.getFileName().toString();
-
-            // 读取文件大小，读不到（被占用/权限）就记 0，不让整个同步失败
-            long size = 0;
-            try {
-                size = Files.size(path);
-            } catch (IOException exception) {
-                LOG.warn("无法读取文件大小 {}: {}", path, exception.getMessage());
-            }
+            String name = video.name();
+            long size = video.size();
 
             // 移除Map缓存里面对应的数据：
             VideoPO po = existing.remove(id);
@@ -203,13 +206,18 @@ public class VideoService {
                 ));
     }
 
+    /** 扫描到的视频文件：相对路径、文件名和大小都在事务外读好，事务里只做数据库写入 */
+    private record ScannedVideo(String relativePath, String name, long size) {
+    }
+
     /**
-     * 扫描视频根目录，返回所有视频文件的绝对路径（已排序）。
+     * 扫描视频根目录，返回所有视频文件的信息（已排序）。
      * 1. 先校验配置的根目录存在且是目录；
      * 2. 调用 collectVideos 递归收集；
-     * 3. 按“相对根目录的路径”做不区分大小写的排序，保证每次同步顺序稳定。
+     * 3. 按“相对根目录的路径”做不区分大小写的排序，保证每次同步顺序稳定；
+     * 4. 读出每个文件的相对路径、文件名和大小。
      */
-    private List<Path> scanVideos() {
+    private List<ScannedVideo> scanVideos() {
 
         if (!Files.isDirectory(videoRoot)) {
             throw new BusinessException(BusinessException.Kind.VALIDATION,
@@ -221,7 +229,20 @@ public class VideoService {
                     return videoRoot.relativize(path).toString();
                 },
                 String.CASE_INSENSITIVE_ORDER));
-        return files;
+        List<ScannedVideo> scanned = new ArrayList<>(files.size());
+        for (Path path : files) {
+            // 相对根目录的路径，比如 "mv/电影.mp4"，同时用作生成 id 的依据
+            String relative = videoRoot.relativize(path).toString();
+            // 读取文件大小，读不到（被占用/权限）就记 0，不让整个同步失败
+            long size = 0;
+            try {
+                size = Files.size(path);
+            } catch (IOException exception) {
+                LOG.warn("无法读取文件大小 {}: {}", path, exception.getMessage());
+            }
+            scanned.add(new ScannedVideo(relative, path.getFileName().toString(), size));
+        }
+        return scanned;
     }
 
     /**
@@ -303,7 +324,10 @@ public class VideoService {
         return thumbnail;
     }
 
-    @Transactional
+    /**
+     * 不要加 @Transactional：FFprobe 是外部进程，最长要等 30 秒，包在事务里会一直占着数据库连接。
+     * 查询、探测、回写各自自动提交，和登录那里的处理一样。
+     */
     public Double resolveDuration(String id) {
         VideoPO po = videoMapper.selectById(id);
         if (po == null) {

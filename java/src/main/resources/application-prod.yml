@@ -1,0 +1,29 @@
+# 生产环境配置：本文件可提交，不包含任何真实密钥。
+# 激活方式：--spring.profiles.active=prod 或环境变量 SPRING_PROFILES_ACTIVE=prod
+# 数据库配置已全部移到 application-local.yml / 环境变量，生产必须提供：
+#   SPRING_DATASOURCE_URL / SPRING_DATASOURCE_USERNAME / SPRING_DATASOURCE_PASSWORD
+#   APP_DATASOURCE_POSTGRES_URL
+# application-local.yml 放在模块根目录（不在 src/main/resources 下），按文件路径导入，不会被打进 jar。
+# 生产部署时不要在 jar 的运行目录下放这个文件。
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      database: ${REDIS_DATABASE:0}
+      connect-timeout: 2s
+      timeout: 2s
+  devtools:
+    restart:
+      enabled: false
+
+app:
+  dev-access:
+    allow-default-profile: false
+
+springdoc:
+  swagger-ui:
+    enabled: false
+  api-docs:
+    enabled: false

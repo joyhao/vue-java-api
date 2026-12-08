@@ -30,7 +30,7 @@ class RegisterTest {
     void setup() {
         service = mock(AuthService.class);
         limiter = mock(LoginRateLimiter.class);
-        mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, limiter))
+        mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, limiter, mock(com.joykit.modular.auth.service.PermissionCatalog.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
 
@@ -88,7 +88,9 @@ class RegisterTest {
             ((com.joykit.modular.user.po.UserPO) invocation.getArgument(0)).setId(12345L);
             return 1;
         }).when(userMapper).insert(any(com.joykit.modular.user.po.UserPO.class));
-        var userAccountMapper = mock(com.joykit.modular.auth.mapper.UserAccountMapper.class);
+        // 执行真实的默认方法：注册和后台新建用户共用同一段“占用账号”的代码
+        var userAccountMapper = mock(com.joykit.modular.auth.mapper.UserAccountMapper.class,
+                org.mockito.Mockito.CALLS_REAL_METHODS);
         var impl = new com.joykit.modular.auth.service.impl.AuthServiceImpl(
                 authMapper, userAccountMapper, userMapper,
                 new com.joykit.modular.auth.mapping.AuthMapping(), mock(com.joykit.modular.auth.service.JwtTokens.class),
@@ -102,8 +104,9 @@ class RegisterTest {
         // 用户写入后要占用映射表账号，数据库主键兜住并发重复
         var order = inOrder(userMapper, userAccountMapper);
         order.verify(userMapper).insert(any(com.joykit.modular.user.po.UserPO.class));
+        order.verify(userAccountMapper).occupy(12345L, "test_user");
         var account = ArgumentCaptor.forClass(com.joykit.modular.auth.po.UserAccountPO.class);
-        order.verify(userAccountMapper).insert(account.capture());
+        verify(userAccountMapper).insert(account.capture());
         assertEquals("test_user", account.getValue().getAccountKey());
         assertEquals(12345L, account.getValue().getUserId());
     }

@@ -25,7 +25,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class UserControllerTest {
     private MockMvc mvc;
-    private static final String INPUT = "{\"name\":\"测试用户\",\"email\":\"test@example.com\",\"status\":1}";
+    private static final String INPUT =
+        "{\"account\":\"testuser\",\"password\":\"Passw0rd!\",\"name\":\"测试用户\",\"email\":\"test@example.com\",\"status\":1}";
 
     @BeforeEach
     void setup() {
@@ -33,10 +34,11 @@ class UserControllerTest {
         Map<Long, UserVO> users = new LinkedHashMap<>();
         long[] sequence = {0};
         org.mockito.Mockito.when(service.create(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> {
-            com.joykit.modular.user.dto.UserSaveDTO dto = call.getArgument(0);
+            com.joykit.modular.user.dto.UserCreateDTO dto = call.getArgument(0);
             UserVO user = new UserVO();
             user.setId(++sequence[0]);
             user.setName(dto.getName());
+            user.setAccount(dto.getAccount());
             user.setEmail(dto.getEmail());
             user.setStatus(dto.getStatus());
             users.put(user.getId(), user);
@@ -83,7 +85,8 @@ class UserControllerTest {
             users.clear();
             return Result.success(new UserDeleteVO(count));
         });
-        mvc = MockMvcBuilders.standaloneSetup(new UserController(service))
+        mvc = MockMvcBuilders.standaloneSetup(
+                new UserController(service, org.mockito.Mockito.mock(com.joykit.modular.user.service.UserRoleService.class)))
             .setControllerAdvice(new GlobalExceptionHandler())
             .addFilters(new TraceIdFilter()).build();
     }
@@ -118,6 +121,31 @@ class UserControllerTest {
         mvc.perform(get("/api/users/-1")).andExpect(status().isBadRequest());
         mvc.perform(post("/api/users").contentType("application/json").content("{\"name\":\" \",\"status\":2}"))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data.errors.name").isArray());
+    }
+
+    @Test
+    void creatingAUserRequiresALoginAccountAndPassword() throws Exception {
+        String profile = "\"name\":\"测试用户\",\"status\":1";
+        // 没有账号：建出来的用户无法登录，所以是必填
+        mvc.perform(post("/api/users").contentType("application/json")
+                .content("{\"password\":\"Passw0rd!\"," + profile + "}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data.errors.account").isArray());
+        // 没有密码
+        mvc.perform(post("/api/users").contentType("application/json")
+                .content("{\"account\":\"testuser\"," + profile + "}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data.errors.password").isArray());
+        // 账号和密码的规则与注册相同
+        mvc.perform(post("/api/users").contentType("application/json")
+                .content("{\"account\":\"ab\",\"password\":\"short\"," + profile + "}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.data.errors.account").isArray())
+            .andExpect(jsonPath("$.data.errors.password").isArray());
+        // 修改资料不需要、也不接受改账号：只提交资料即可
+        mvc.perform(post("/api/users").contentType("application/json").content(INPUT)).andExpect(status().isOk());
+        mvc.perform(put("/api/users/1").contentType("application/json")
+                .content("{" + profile.replace("测试用户", "更新用户") + "}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.name").value("更新用户"))
+            .andExpect(jsonPath("$.data.account").value("testuser"));
     }
 
     @Test

@@ -48,7 +48,18 @@ public class RedisSessions {
         redis.execute(DELETE, List.of(key(user)), sid);
     }
 
-    private String key(AuthService.Identity user) { return "joykit:auth:session:" + user.id() + ":" + user.clientType(); }
+    /** 吊销某个用户在所有客户端类型上的会话：用户被停用或删除时调用 */
+    public void revokeAll(long userId) {
+        List<String> keys = new java.util.ArrayList<>(AuthService.ClientType.values().length);
+        for (var type : AuthService.ClientType.values()) keys.add(key(userId, type.name()));
+        redis.delete(keys);
+    }
+
+    private String key(AuthService.Identity user) { return key(user.id(), user.clientType()); }
+
+    private static String key(long userId, String clientType) {
+        return "joykit:auth:session:" + userId + ":" + clientType;
+    }
 
     private String hash(String token) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8))); }

@@ -3,6 +3,8 @@ import { computed, type CSSProperties, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AuthenticatedImage from '@/components/AuthenticatedImage.vue'
 import { getErrorMessage as messageOf } from '@/api/errors'
+import { hasPermission } from '@/api/auth-state'
+import { PERMISSION } from '@/constants/permissions'
 import {
   getVideoDuration,
   getVideos,
@@ -35,6 +37,8 @@ const playerRef = ref<{ play: () => Promise<void> } | null>(null)
 const activeGlobal = ref(0)
 const hoveredId = ref<string | null>(null)
 const syncing = ref(false)
+// 同步会扫描整个视频目录并写库，与“查看列表”分开授权
+const canSync = hasPermission(PERMISSION.VIDEO_SYNC)
 
 let lastWheelAt = 0
 
@@ -303,7 +307,7 @@ onMounted(async () => {
         <p>扇形堆叠卡片 · 滚轮或左右按钮翻页 · 点击卡片切换下一个视频</p>
       </div>
       <div class="header-actions">
-        <el-button type="primary" :loading="syncing" @click="onSync">同步视频数据</el-button>
+        <el-button v-if="canSync" type="primary" :loading="syncing" @click="onSync">同步视频数据</el-button>
         <el-button :disabled="loading" @click="dialogVisible = true">查看响应</el-button>
       </div>
     </header>

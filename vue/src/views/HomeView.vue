@@ -1,15 +1,86 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { currentUser } from '@/api/auth-state'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { currentUser, hasPermission } from '@/api/auth-state'
+import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
 import { ElMessage } from 'element-plus'
 import { getErrorMessage as messageOf } from '@/api/errors'
+import { PERMISSION } from '@/constants/permissions'
 
+interface FeatureCard {
+  to: string
+  title: string
+  text: string
+  cta: string
+  variant: string
+  /** 图标的 path，按顺序绘制 */
+  paths: string[]
+}
+
+const route = useRoute()
 const router = useRouter()
 const loggingOut = ref(false)
 const displayName = computed(() => currentUser.value?.name || currentUser.value?.account || '加载中…')
 const avatarText = computed(() => currentUser.value ? Array.from(displayName.value)[0]?.toUpperCase() : '…')
+
+// 菜单按权限显示。这里只决定“看不看得见”，后端对每个接口都会再校验一次。
+const accessCards = computed<FeatureCard[]>(() => {
+  // 顺序按配置的依赖关系排：先有功能，才能给角色分配；有了角色，才能分配给用户
+  const cards: Array<FeatureCard & { shown: boolean }> = [
+    {
+      to: '/permissions',
+      shown: hasPermission(PERMISSION.PERMISSION_LIST),
+      title: '功能管理',
+      text: '维护功能（权限点）的编码、名称与状态，停用后对所有角色立即失效。',
+      cta: '进入功能管理',
+      variant: 'amber',
+      paths: ['M6 11V8a6 6 0 0 1 12 0v3', 'M5 13a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z'],
+    },
+    {
+      to: '/roles',
+      shown: hasPermission(PERMISSION.ROLE_LIST),
+      title: '角色管理',
+      text: '维护角色与状态，为角色分配功能权限，改动即时生效。',
+      cta: '进入角色管理',
+      variant: 'violet',
+      paths: ['M12 3l7 3v5c0 4.6-3 8.2-7 10-4-1.8-7-5.4-7-10V6z', 'm9 12 2 2 4-4'],
+    },
+    {
+      to: '/users',
+      shown: hasPermission(PERMISSION.USER_LIST),
+      title: '用户管理',
+      text: '维护用户资料与状态，支持分页查询、编辑和批量操作。',
+      cta: '进入用户管理',
+      variant: 'blue',
+      paths: [
+        'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2',
+        'M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+        'M22 21v-2a4 4 0 0 0-3-3.9',
+        'M16 3.1a4 4 0 0 1 0 7.8',
+      ],
+    },
+  ]
+  return cards.filter((card) => card.shown)
+})
+
+const videoCard: FeatureCard = {
+  to: '/videos',
+  title: '视频列表',
+  text: '按接口返回字段自动展示视频数据，支持关键字搜索与分页。',
+  cta: '进入视频列表',
+  variant: 'teal',
+  paths: ['M5.5 5h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z', 'm17 10 4.5-2.5v9L17 14', 'm8.5 9.5 4 2.5-4 2.5z'],
+}
+const showVideos = hasPermission(PERMISSION.VIDEO_LIST)
+const nothingToShow = computed(() => !accessCards.value.length && !showVideos)
+
+// 被路由守卫拦下时带着 denied 回到首页：提示一次并把参数从地址栏去掉，刷新不再重复提示
+onMounted(() => {
+  const denied = route.query.denied
+  if (typeof denied !== 'string') return
+  ElMessage.warning(`你的账号没有访问该页面的权限（需要 ${denied}），请联系管理员`)
+  void router.replace({ name: 'home' })
+})
 
 async function logout() {
   if (loggingOut.value) return
@@ -24,7 +95,6 @@ async function logout() {
     loggingOut.value = false
   }
 }
-
 </script>
 
 <template>
@@ -45,13 +115,43 @@ async function logout() {
       </div>
     </div>
 
-    <section class="section" aria-label="功能列表">
+    <section v-if="accessCards.length" class="section" aria-label="权限管理">
+      <div class="section__head">
+        <h2>权限管理</h2>
+        <span>功能、角色与用户</span>
+      </div>
+      <div class="grid">
+        <RouterLink v-for="card in accessCards" :key="card.to" :to="card.to" class="feature" :class="`feature--${card.variant}`">
+          <div class="feature__top">
+            <span class="feature__icon">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path v-for="d in card.paths" :key="d" :d="d" />
+              </svg>
+            </span>
+            <span class="feature__arrow">↗</span>
+          </div>
+          <h3>{{ card.title }}</h3>
+          <p>{{ card.text }}</p>
+          <span class="feature__cta">{{ card.cta }}</span>
+        </RouterLink>
+      </div>
+    </section>
+
+    <section v-if="showVideos" class="section" aria-label="功能列表">
       <div class="section__head">
         <h2>功能导航</h2>
         <span>选择模块开始使用</span>
       </div>
       <div class="grid">
-        <RouterLink to="/users" class="feature feature--blue">
+        <RouterLink :to="videoCard.to" class="feature" :class="`feature--${videoCard.variant}`">
           <div class="feature__top">
             <span class="feature__icon">
               <svg
@@ -63,46 +163,24 @@ async function logout() {
                 stroke-linejoin="round"
                 aria-hidden="true"
               >
-                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                <path v-for="d in videoCard.paths" :key="d" :d="d" />
               </svg>
             </span>
             <span class="feature__arrow">↗</span>
           </div>
-          <h3>用户管理</h3>
-          <p>维护用户资料与状态，支持分页查询、编辑和批量操作。</p>
-          <span class="feature__cta">进入用户管理</span>
-        </RouterLink>
-
-        <RouterLink to="/videos" class="feature feature--teal">
-          <div class="feature__top">
-            <span class="feature__icon">
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <rect x="2.5" y="5" width="14" height="14" rx="3" />
-                <path d="m17 10 4.5-2.5v9L17 14" />
-                <path d="m8.5 9.5 4 2.5-4 2.5z" />
-              </svg>
-            </span>
-            <span class="feature__arrow">↗</span>
-          </div>
-          <h3>视频列表</h3>
-          <p>按接口返回字段自动展示视频数据，支持关键字搜索与分页。</p>
-          <span class="feature__cta">进入视频列表</span>
+          <h3>{{ videoCard.title }}</h3>
+          <p>{{ videoCard.text }}</p>
+          <span class="feature__cta">{{ videoCard.cta }}</span>
         </RouterLink>
       </div>
     </section>
 
-    <footer class="home__footer">joykit · 前后端练习项目</footer>
+    <section v-if="nothingToShow" class="section" aria-label="暂无权限">
+      <div class="empty-notice">
+        <h2>你的账号还没有分配任何功能权限</h2>
+        <p>请联系管理员为你的账号分配角色。当前角色：{{ currentUser?.roles.join('、') || '无' }}</p>
+      </div>
+    </section>
   </main>
 </template>
 
@@ -340,6 +418,33 @@ async function logout() {
   --accent-gradient: linear-gradient(100deg, #0ea5e9, #14b8a6);
   --accent-soft: #ccfbf1;
 }
+.feature--violet {
+  --accent: #7c3aed;
+  --accent-gradient: linear-gradient(100deg, #8b5cf6, #6366f1);
+  --accent-soft: #ede9fe;
+}
+.feature--amber {
+  --accent: #d97706;
+  --accent-gradient: linear-gradient(100deg, #f59e0b, #f97316);
+  --accent-soft: #fef3c7;
+}
+.empty-notice {
+  padding: 36px 26px;
+  text-align: center;
+  background: #fff;
+  border: 1px dashed #d5e0d9;
+  border-radius: 22px;
+  h2 {
+    margin: 0 0 8px;
+    font-size: 18px;
+    color: var(--home-ink);
+  }
+  p {
+    margin: 0;
+    font-size: 14px;
+    color: var(--home-muted);
+  }
+}
 .feature__top {
   position: relative;
   z-index: 1;
@@ -465,14 +570,6 @@ async function logout() {
   word-break: break-all;
   background: #12251f;
   border-radius: 14px;
-}
-.home__footer {
-  margin: 40px 4px 0;
-  padding-top: 20px;
-  font-size: 12px;
-  color: #9aa8a0;
-  text-align: center;
-  border-top: 1px solid rgba(224, 231, 225, 0.9);
 }
 
 @media (max-width: 760px) {

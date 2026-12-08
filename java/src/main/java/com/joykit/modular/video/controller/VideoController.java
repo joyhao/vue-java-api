@@ -1,12 +1,13 @@
 package com.joykit.modular.video.controller;
 
 import com.joykit.common.annotation.DevOnlyController;
+import com.joykit.common.annotation.RequirePermission;
 import com.joykit.common.constants.ApiConstants;
+import com.joykit.common.constants.Permissions;
 import com.joykit.common.result.PageParams;
 import com.joykit.common.result.PageResult;
 import com.joykit.common.result.Result;
 import com.joykit.modular.video.service.VideoService;
-import com.joykit.modular.video.service.VideoService2;
 import com.joykit.modular.video.vo.VideoSyncVO;
 import com.joykit.modular.video.vo.VideoVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -32,14 +33,13 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping(ApiConstants.API_PREFIX + "/videos")
 @DevOnlyController
+@RequirePermission(Permissions.VIDEO_LIST)
 public class VideoController {
 
     private final VideoService videoService;
-    private final VideoService2 videoService2;
 
-    public VideoController(VideoService videoService,VideoService2 videoService2) {
+    public VideoController(VideoService videoService) {
         this.videoService = videoService;
-        this.videoService2 = videoService2;
     }
 
     @Operation(summary = "分页查询视频列表", description = "递归扫描配置的视频目录，返回元数据、缩略图和视频 HTTP 地址")
@@ -50,6 +50,7 @@ public class VideoController {
 
     @Operation(summary = "同步视频数据", description = "扫描视频目录，把新增/变更的元数据写入数据库并清理已删除的记录")
     @PostMapping("/sync")
+    @RequirePermission(Permissions.VIDEO_SYNC)
     public Result<VideoSyncVO> sync() {
         return videoService.sync();
     }
@@ -57,7 +58,7 @@ public class VideoController {
     @Operation(summary = "探测视频时长", description = "首次调用使用 FFprobe 读取时长并写入数据库")
     @GetMapping("/{id}/duration")
     public Result<Double> duration(@PathVariable String id) {
-        return Result.success(videoService2.resolveDuration(id));
+        return Result.success(videoService.resolveDuration(id));
     }
 
 

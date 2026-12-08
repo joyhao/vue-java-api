@@ -11,7 +11,7 @@ import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 @Data
-@Schema(description = "新增或修改用户资料")
+@Schema(description = "用户资料（修改用户时使用；新增用户还要带上登录账号和初始密码，见 UserCreateDTO）")
 public class UserSaveDTO {
     @NotBlank(message = "请输入姓名")
     @Size(max = 255, message = "姓名最多 255 字")

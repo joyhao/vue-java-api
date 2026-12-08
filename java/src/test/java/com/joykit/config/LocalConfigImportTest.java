@@ -57,7 +57,7 @@ class LocalConfigImportTest {
     void prodProfileDisablesDevelopmentFeatures() {
         assumeTrue(
                 getClass().getResource("/application-prod.yml") != null,
-                "application-prod.yml 已被 git 排除，仅本地存在时验证");
+                "application-prod.yml 应随 jar 发布（位于 src/main/resources），不在 classpath 上时无法验证");
         try (ConfigurableApplicationContext context = minimalApplication()
                 .run("--spring.profiles.active=prod")) {
             assertEquals("false", context.getEnvironment().getProperty("springdoc.swagger-ui.enabled"));

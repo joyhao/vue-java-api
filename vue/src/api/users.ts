@@ -1,4 +1,5 @@
 import request from './request'
+import type { Role } from './roles'
 
 export interface UserInput {
   name: string
@@ -10,8 +11,16 @@ export interface UserInput {
 
 export interface User extends UserInput {
   id: string
+  /** 登录账号；后台新建时必填，创建后不可修改 */
+  account: string
   createdAt: string
   updatedAt: string
+}
+
+/** 新增用户：资料之外还要给出登录账号和初始密码，规则与自助注册一致 */
+export interface UserCreateInput extends UserInput {
+  account: string
+  password: string
 }
 
 export interface UserPage {
@@ -45,7 +54,8 @@ export const getUsers = (params: {
       withCount: params.withCount ?? true,
     })
     .then((response) => response.data.data)
-export const createUser = (input: UserInput) =>
+/** 修改资料不涉及账号和密码 */
+export const createUser = (input: UserCreateInput) =>
   request.post<Result<User>>('/users', input).then((response) => response.data.data)
 export const updateUser = (id: string, input: UserInput) =>
   request.put<Result<User>>(`/users/${id}`, input).then((response) => response.data.data)
@@ -60,4 +70,12 @@ export const deleteUsers = (ids: string[]) =>
 export const deleteAllUsers = (confirmation: string) =>
   request
     .post<Result<{ deletedCount: number }>>('/users/delete-all', { confirmation })
+    .then((response) => response.data.data)
+/** 用户当前的角色（含已停用的） */
+export const getUserRoles = (id: string) =>
+  request.get<Result<Role[]>>(`/users/${id}/roles`).then((response) => response.data.data)
+/** 传入完整的角色 ID 列表（不是增量），空数组表示清空；成功后该用户需要重新登录 */
+export const assignUserRoles = (id: string, roleIds: string[]) =>
+  request
+    .put<Result<Role[]>>(`/users/${id}/roles`, { roleIds })
     .then((response) => response.data.data)

@@ -85,6 +85,37 @@ class RefreshTest {
         assertNull(new JwtTokens(Base64.getEncoder().encodeToString(other)).verify(access, "access"));
     }
 
+    @Test
+    void rolesRoundTripThroughTokensAndRefreshReadsCurrentRoles() {
+        var mapper = mock(AuthMapper.class);
+        var jwt = codec();
+        var sessions = mock(com.joykit.modular.auth.service.RedisSessions.class);
+        var service = new AuthServiceImpl(mapper, mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), jwt, sessions, TestTransactions.local());
+        var issued = new AuthService.Identity(1, "test", "Test", "WEB", java.util.Set.of("admin", "ops"));
+        String access = jwt.issue(issued, "access", Instant.now().plusSeconds(600));
+        // 角色写在令牌里：校验后必须原样取回，鉴权才能不查库
+        assertEquals(java.util.Set.of("admin", "ops"), jwt.verify(access, "access").user().roles());
+        assertEquals(java.util.Set.of(), jwt.verify(jwt.issue(identity, "access", Instant.now().plusSeconds(600)), "access")
+                .user().roles());
+
+        // 刷新时重新读角色：管理员改了用户的角色后，新令牌带的是新角色
+        String refresh = jwt.issue(identity, "refresh", Instant.now().plusSeconds(600));
+        when(mapper.findEnabledUser(1)).thenReturn(storedUser());
+        when(mapper.selectRoleCodes(1)).thenReturn(java.util.List.of("ops", "viewer"));
+        when(sessions.rotate(any(), anyString(), eq(refresh), anyString()))
+                .thenReturn(RedisSessions.Rotation.ROTATED);
+        var result = service.refresh(refresh);
+
+        assertEquals(java.util.Set.of("ops", "viewer"), jwt.verify(result.accessToken(), "access").user().roles());
+    }
+
+    @Test
+    void accessTokenWithoutSessionIdIsRejected() {
+        var jwt = codec();
+        // sid 为空直接拒绝，而不是得到一份没有会话、无法吊销的身份
+        assertNull(jwt.verify(jwt.issue(identity, "access", Instant.now().plusSeconds(600), ""), "access"));
+    }
+
     private static UserPO storedUser() {
         UserPO user = new UserPO();
         user.setId(1L);
@@ -106,5 +137,24 @@ class RefreshTest {
         verify(sessions).revoke(eq(identity), anyString());
         assertNull(service.authenticate(access));
         verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void revokingAUserRemovesEveryClientSession() {
+        var sessions = mock(com.joykit.modular.auth.service.RedisSessions.class);
+        var service = new AuthServiceImpl(mock(AuthMapper.class), mock(com.joykit.modular.auth.mapper.UserAccountMapper.class), mock(UserMapper.class), new AuthMapping(), codec(), sessions, TestTransactions.local());
+
+        service.revokeSessions(1);
+
+        verify(sessions).revokeAll(1L);
+    }
+
+    @Test
+    void revokeAllDeletesWebAndAppKeys() {
+        var redis = mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+
+        new RedisSessions(redis).revokeAll(7);
+
+        verify(redis).delete(java.util.List.of("joykit:auth:session:7:WEB", "joykit:auth:session:7:APP"));
     }
 }

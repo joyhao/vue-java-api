@@ -1,0 +1,224 @@
+package com.joykit.modular.role.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.joykit.common.constants.AuthConstants;
+import com.joykit.common.exception.BusinessException;
+import com.joykit.common.exception.DatabaseWrites;
+import com.joykit.common.result.DeleteCountVO;
+import com.joykit.common.result.PageResult;
+import com.joykit.common.result.Result;
+import com.joykit.common.util.LikePatterns;
+import com.joykit.modular.auth.service.AuthService;
+import com.joykit.modular.auth.service.PermissionCatalog;
+import com.joykit.modular.permission.mapper.PermissionMapper;
+import com.joykit.modular.permission.po.PermissionPO;
+import com.joykit.modular.role.dto.RoleCreateDTO;
+import com.joykit.modular.role.dto.RoleQueryDTO;
+import com.joykit.modular.role.dto.RoleUpdateDTO;
+import com.joykit.modular.role.mapper.RoleMapper;
+import com.joykit.modular.role.mapper.RolePermissionMapper;
+import com.joykit.modular.role.mapping.RoleMapping;
+import com.joykit.modular.role.po.RolePO;
+import com.joykit.modular.role.service.RoleService;
+import com.joykit.modular.role.vo.RoleVO;
+import com.joykit.modular.user.mapper.UserRoleMapper;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+@Service
+@RequiredArgsConstructor
+public class RoleServiceImpl implements RoleService {
+    private static final int MAX_BATCH_DELETE = 100;
+    private static final int MAX_PERMISSIONS_PER_ROLE = 500;
+
+    private final RoleMapper roleMapper;
+    private final RolePermissionMapper rolePermissionMapper;
+    private final UserRoleMapper userRoleMapper;
+    private final PermissionMapper permissionMapper;
+    private final RoleMapping roleMapping;
+    private final PermissionCatalog catalog;
+
+    @Override
+    @Transactional(readOnly = true)
+    public Result<PageResult<RoleVO>> findPage(RoleQueryDTO dto) {
+        boolean withCount = !Boolean.FALSE.equals(dto.getWithCount());
+        var query = new LambdaQueryWrapper<RolePO>();
+        if (StringUtils.hasText(dto.getKeyword())) {
+            String pattern = LikePatterns.contains(dto.getKeyword());
+            query.and(match -> match.apply("code ILIKE {0} ESCAPE '!'", pattern)
+                    .or().apply("name ILIKE {0} ESCAPE '!'", pattern));
+        }
+        if (dto.getStatus() != null) query.eq(RolePO::getStatus, dto.getStatus());
+        query.orderByDesc(RolePO::getId);
+
+        Page<RolePO> page = roleMapper.selectPage(new Page<>(dto.getPageIndex(), dto.getPageSize(), withCount), query);
+        return Result.success(new PageResult<>(withCount ? page.getTotal() : null, roleMapping.poToVo(page.getRecords())));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Result<List<RoleVO>> findAll() {
+        List<RolePO> roles = roleMapper.selectList(new LambdaQueryWrapper<RolePO>().orderByDesc(RolePO::getId));
+        return Result.success(roleMapping.poToVo(roles));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Result<RoleVO> findById(long id) {
+        return Result.success(roleMapping.poToVo(requireRole(id)));
+    }
+
+    @Override
+    @Transactional
+    public Result<RoleVO> create(RoleCreateDTO dto) {
+        RolePO po = roleMapping.createToPo(dto);
+        Instant now = Instant.now();
+        po.setCreatedAt(now);
+        po.setUpdatedAt(now);
+        DatabaseWrites.write("角色编码已存在", () -> roleMapper.insert(po));
+        return Result.success(roleMapping.poToVo(requireRole(po.getId())));
+    }
+
+    @Override
+    @Transactional
+    public Result<RoleVO> update(long id, RoleUpdateDTO dto, AuthService.Identity operator) {
+        RolePO current = requireRole(id);
+        requireMayManage(current, operator);
+        RolePO po = roleMapping.updateToPo(dto);
+        po.setId(id);
+        po.setUpdatedAt(Instant.now());
+        if (roleMapper.updateById(po) == 0) throw notFound();
+        // 停用的角色不再参与鉴权：状态变了才刷新权限缓存，改名称、描述不用
+        if (!dto.status().equals(current.getStatus())) catalog.refreshAfterCommit();
+        return Result.success(roleMapping.poToVo(requireRole(id)));
+    }
+
+    @Override
+    @Transactional
+    public Result<DeleteCountVO> delete(long id, AuthService.Identity operator) {
+        RolePO role = requireRole(id);
+        requireMayManage(role, operator);
+        // user_role 对角色有外键（RESTRICT），先给出明确的原因，不要让数据库报错后再翻译
+        if (userRoleMapper.countByRoleIds(List.of(id)) > 0) {
+            throw new BusinessException(BusinessException.Kind.CONFLICT, "该角色已分配给用户，请先解除分配");
+        }
+        // role_permission 对角色是级联删除，这里不用手动清理
+        int count = roleMapper.deleteById(id);
+        catalog.refreshAfterCommit();
+        return Result.success(new DeleteCountVO(count));
+    }
+
+    @Override
+    @Transactional
+    public Result<DeleteCountVO> deleteBatch(List<Long> ids, AuthService.Identity operator) {
+        if (ids == null || ids.isEmpty() || ids.size() > MAX_BATCH_DELETE) {
+            throw new BusinessException(BusinessException.Kind.VALIDATION, "请选择 1 到 " + MAX_BATCH_DELETE + " 个角色");
+        }
+        ids.forEach(RoleServiceImpl::validateId);
+        List<Long> distinctIds = ids.stream().distinct().toList();
+        List<RolePO> roles = roleMapper.selectList(new LambdaQueryWrapper<RolePO>().in(RolePO::getId, distinctIds));
+        roles.forEach(role -> requireMayManage(role, operator));
+        if (userRoleMapper.countByRoleIds(distinctIds) > 0) {
+            throw new BusinessException(BusinessException.Kind.CONFLICT, "选中的角色里有已分配给用户的角色，请先解除分配");
+        }
+        int count = roleMapper.delete(new LambdaQueryWrapper<RolePO>().in(RolePO::getId, distinctIds));
+        catalog.refreshAfterCommit();
+        return Result.success(new DeleteCountVO(count));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Result<List<String>> findPermissionIds(long roleId) {
+        RolePO role = requireRole(roleId);
+        return Result.success(toStrings(effectivePermissionIds(role)));
+    }
+
+    @Override
+    @Transactional
+    public Result<List<String>> assignPermissions(long roleId, List<Long> permissionIds, AuthService.Identity operator) {
+        RolePO role = requireRole(roleId);
+        requireMayManage(role, operator);
+        // 超级管理员角色的权限固定是“全部”，在 role_permission 里登记没有意义：直接原样返回，不写库
+        if (isSuperAdminRole(role)) {
+            return Result.success(toStrings(effectivePermissionIds(role)));
+        }
+
+        if (permissionIds == null || permissionIds.size() > MAX_PERMISSIONS_PER_ROLE) {
+            throw new BusinessException(BusinessException.Kind.VALIDATION, "一个角色最多分配 " + MAX_PERMISSIONS_PER_ROLE + " 个功能");
+        }
+        permissionIds.forEach(RoleServiceImpl::validateId);
+        List<Long> wanted = permissionIds.stream().distinct().sorted().toList();
+        if (!wanted.isEmpty()) {
+            // 先确认功能都存在，否则外键报错只能给出一句笼统的提示
+            long found = permissionMapper.selectCount(new LambdaQueryWrapper<PermissionPO>().in(PermissionPO::getId, wanted));
+            if (found != wanted.size()) {
+                throw new BusinessException(BusinessException.Kind.CONFLICT, "包含不存在的功能，请刷新后重试");
+            }
+        }
+
+        // 只写差异：没动的关联不删不插，几十个功能也只是一条 DELETE 加一条 INSERT。
+        // 两个管理员同时改同一个角色时，后提交的一方会撞上主键冲突，返回 409 让他刷新后再试。
+        Set<Long> current = new HashSet<>(rolePermissionMapper.selectPermissionIds(roleId));
+        List<Long> toRemove = current.stream().filter(permissionId -> !wanted.contains(permissionId)).toList();
+        List<Long> toAdd = wanted.stream().filter(permissionId -> !current.contains(permissionId)).toList();
+        if (!toRemove.isEmpty()) rolePermissionMapper.deleteByPermissionIds(roleId, toRemove);
+        if (!toAdd.isEmpty()) DatabaseWrites.write("功能分配冲突，请刷新后重试",
+                () -> rolePermissionMapper.insertRolePermissions(roleId, toAdd));
+        // 提交后刷新权限缓存：新权限立即生效，相关用户不用重新登录
+        catalog.refreshAfterCommit();
+        return Result.success(toStrings(wanted));
+    }
+
+    /**
+     * 角色实际拥有的功能 ID：超级管理员角色固定是全部功能，其它角色以 role_permission 里登记的为准。
+     * 查询（回显）和分配都从这里取，保证界面显示的就是鉴权时用的。
+     */
+    private List<Long> effectivePermissionIds(RolePO role) {
+        if (!isSuperAdminRole(role)) return rolePermissionMapper.selectPermissionIds(role.getId());
+        return permissionMapper.selectList(new LambdaQueryWrapper<PermissionPO>().orderByAsc(PermissionPO::getCode))
+                .stream().map(PermissionPO::getId).toList();
+    }
+
+    private static boolean isSuperAdminRole(RolePO role) {
+        return AuthConstants.SUPER_ADMIN_ROLE.equals(role.getCode());
+    }
+
+    /** 主键是雪花 ID，超出 JavaScript 的安全整数范围，统一按字符串返回 */
+    private static List<String> toStrings(List<Long> ids) {
+        return ids.stream().map(String::valueOf).toList();
+    }
+
+    /**
+     * 超级管理员角色拥有全部权限。只靠 role:update / role:assign 就能改它的话，
+     * 有这两个权限的人可以把它分配给自己（或者把所有超级管理员一起停用），所以只允许超级管理员动它。
+     */
+    private void requireMayManage(RolePO role, AuthService.Identity operator) {
+        if (isSuperAdminRole(role) && !catalog.isSuperAdmin(operator)) {
+            throw new BusinessException(BusinessException.Kind.FORBIDDEN, "只有超级管理员才能修改超级管理员角色");
+        }
+    }
+
+    private RolePO requireRole(long id) {
+        validateId(id);
+        RolePO po = roleMapper.selectById(id);
+        if (po == null) throw notFound();
+        return po;
+    }
+
+    private static void validateId(Long id) {
+        if (id == null || id < 1) {
+            throw new BusinessException(BusinessException.Kind.VALIDATION, "ID 必须是正整数");
+        }
+    }
+
+    private static BusinessException notFound() {
+        return new BusinessException(BusinessException.Kind.NOT_FOUND, "角色不存在或已被删除");
+    }
+}

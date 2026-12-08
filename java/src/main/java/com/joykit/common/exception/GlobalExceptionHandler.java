@@ -1,6 +1,8 @@
 package com.joykit.common.exception;
 
 import com.joykit.common.result.Result;
+import com.joykit.modular.auth.interceptor.AuthInterceptor;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
@@ -37,6 +40,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         if (status.is5xxServerError()) {
             LOG.error("MVC 请求处理失败", exception);
+        }
+        if ((status.value() == 404 || status.value() == 405) && request instanceof ServletWebRequest servletRequest) {
+            HttpServletRequest servlet = servletRequest.getRequest();
+            // 路径不存在或方法不匹配时请求不会经过登录拦截器。未登录的人一律回答 401，
+            // 不能让他靠 404 / 405 的差别探测出哪些接口存在；已登录的仍得到准确的状态码。
+            if (AuthInterceptor.hidesFromAnonymous(servlet.getRequestURI().substring(servlet.getContextPath().length()))
+                    && AuthInterceptor.identity(servlet) == null) {
+                return response(HttpStatus.UNAUTHORIZED, "登录已过期，请重新登录", null, headers, request);
+            }
         }
         return response(status, status.is5xxServerError() ? "服务暂时不可用" : "请求无效或资源不存在",
             null, headers, request);
