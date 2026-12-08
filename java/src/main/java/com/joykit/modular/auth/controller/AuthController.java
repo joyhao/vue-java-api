@@ -1,7 +1,9 @@
 package com.joykit.modular.auth.controller;
 
+import com.joykit.common.exception.BusinessException;
 import com.joykit.common.result.Result;
 import com.joykit.modular.auth.dto.LoginDTO;
+import com.joykit.modular.auth.dto.RefreshDTO;
 import com.joykit.modular.auth.dto.RegisterDTO;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.LoginRateLimiter;
@@ -12,10 +14,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.Duration;
+import java.time.Instant;
 
 @RequiredArgsConstructor
 @Tag(name = "认证管理")
@@ -33,11 +39,11 @@ public class AuthController {
         rateLimiter.checkRegisterAllowed(clientIp(request));
         try {
             auth.register(body.account(), body.password());
-        } catch (org.springframework.dao.DuplicateKeyException exception) {
+        } catch (DuplicateKeyException exception) {
             Throwable cause = exception.getMostSpecificCause();
             if (cause.getMessage() != null && cause.getMessage().contains("user_account_pkey")) {
-                throw new com.joykit.common.exception.BusinessException(
-                        com.joykit.common.exception.BusinessException.Kind.CONFLICT, "账号已存在");
+                throw new BusinessException(
+                        BusinessException.Kind.CONFLICT, "账号已存在");
             }
             throw exception;
         }
@@ -49,10 +55,11 @@ public class AuthController {
     public Result<LoginVO> login(@Valid @RequestBody LoginDTO body, HttpServletRequest request,
                                  HttpServletResponse response) {
         // 账号先 trim，限流和查询用同一个值：否则 " alice" 和 "alice" 会算成两个账号，失败锁定可被绕过
-        String account = body.account().trim();
+        String account = body.account();
         // 登录是匿名接口且每次要跑 PBKDF2：先限流（账号失败锁定 + IP 窗口），再进业务
         rateLimiter.checkLoginAllowed(clientIp(request), account);
         var login = auth.login(account, body.password(), body.clientType());
+        // 彻底禁止浏览器或中间代理服务器缓存当前的响应内容
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         if (login == null) {
             rateLimiter.recordLoginFailure(account);
@@ -63,12 +70,11 @@ public class AuthController {
         return loginResult(login, request, response);
     }
 
-    public record RefreshDTO(@jakarta.validation.constraints.Size(max = 4096) String refreshToken) {}
-
     @Operation(summary = "刷新登录凭证")
     @PostMapping("/refresh")
     public Result<LoginVO> refresh(@Valid @RequestBody(required = false) RefreshDTO body,
                                    HttpServletRequest request, HttpServletResponse response) {
+        // APP 端从请求体取刷新令牌；WEB 端请求体可空，从 HttpOnly Cookie 取
         String refreshToken = body != null && body.refreshToken() != null ? body.refreshToken() : refreshCookie(request);
         var login = auth.refresh(refreshToken);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
@@ -82,11 +88,23 @@ public class AuthController {
     private Result<LoginVO> loginResult(AuthService.Login login, HttpServletRequest request, HttpServletResponse response) {
         boolean web = "WEB".equals(login.user().clientType());
         if (web) {
-            if (login.refreshToken() != null) response.addHeader(HttpHeaders.SET_COOKIE, refreshCookieHeader(login.refreshToken(),
-                    Math.max(0, java.time.Duration.between(java.time.Instant.now(), login.refreshTokenExpiresAt()).getSeconds()), request));
+            if (login.refreshToken() != null) {
+                // cookie 的有效期跟着刷新令牌的剩余寿命走，令牌到期 cookie 同时失效
+                long maxAge = Math.max(0, Duration.between(Instant.now(), login.refreshTokenExpiresAt()).getSeconds());
+                String cookie = refreshCookieHeader(login.refreshToken(), maxAge, request);
+                response.addHeader(HttpHeaders.SET_COOKIE, cookie);
+            }
         }
-        return Result.success(new LoginVO(login.user(), login.accessToken(), login.accessTokenExpiresAt(),
-                web ? null : login.refreshToken(), login.refreshTokenExpiresAt()));
+        // WEB 端刷新令牌走 HttpOnly Cookie，不放进响应体；APP 端放响应体
+        String refreshToken = web ? null : login.refreshToken();
+        LoginVO vo = new LoginVO(
+                login.user(),
+                login.accessToken(),
+                login.accessTokenExpiresAt(),
+                refreshToken,
+                login.refreshTokenExpiresAt()
+        );
+        return Result.success(vo);
     }
 
     @Operation(summary = "获取当前登录用户")
