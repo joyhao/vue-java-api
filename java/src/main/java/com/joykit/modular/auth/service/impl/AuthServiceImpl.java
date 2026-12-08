@@ -196,9 +196,17 @@ public class AuthServiceImpl implements AuthService {
         if (verified == null) return null;
         // Redis 故障期间登出的会话在 Redis 里还没被吊销，不拦的话可以借刷新拿到新的访问凭证
         if (revokedLocally.containsKey(verified.sessionId())) return null;
+
+
         UserPO user = authMapper.findEnabledUser(verified.user().id());
         if (user == null) return null;
+
+
         var login = issue(authMapping.poToIdentity(user, verified.user().clientType()), verified.expiresAt(), verified.sessionId());
+        // 刷新令牌轮换（原子 CAS）：把 Redis 会话里登记的旧令牌哈希换成新令牌哈希，返回值决定这次刷新的结局——
+        // ROTATED   旧令牌匹配成功，已换新，可以发新凭证；
+        // REPLAYED  旧令牌已被用过一次仍被提交，判定泄露，脚本已把整个会话吊销，必须重新登录；
+        // NOT_FOUND 会话不存在或不属于该令牌（已过期/已在别处登录），同样拒绝。
         Rotation rotation = sessions.rotate(login.user(), verified.sessionId(), refreshToken, login.refreshToken());
         flushLocalRevokes();
         if (rotation == Rotation.REPLAYED) {
