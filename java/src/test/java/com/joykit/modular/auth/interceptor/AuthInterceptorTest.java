@@ -17,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.joykit.common.annotation.RequirePermission;
+import com.joykit.common.constants.ApiConstants;
 import com.joykit.common.exception.GlobalExceptionHandler;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.PermissionCatalog;
@@ -49,14 +50,14 @@ class AuthInterceptorTest {
 
     @Test
     void anonymousAuthEndpointsSkipAuthentication() throws Exception {
-        mvc.perform(post("/api/auth/login").header("X-Requested-With", "joykit"))
+        mvc.perform(post(ApiConstants.AUTH_LOGIN_PATH).header("X-Requested-With", "joykit"))
                 .andExpect(status().isOk());
         verifyNoInteractions(auth, catalog);
     }
 
     @Test
     void crossSiteWritesAreRejectedBeforeAnythingElse() throws Exception {
-        mvc.perform(post("/api/auth/login")).andExpect(status().isForbidden())
+        mvc.perform(post(ApiConstants.AUTH_LOGIN_PATH)).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.message").value("不允许跨站请求"));
         mvc.perform(post("/api/echo").header("X-Requested-With", "joykit").header("Sec-Fetch-Site", "cross-site"))
                 .andExpect(status().isForbidden());
@@ -67,7 +68,7 @@ class AuthInterceptorTest {
     void missingOrInvalidTokenIsUnauthorized() throws Exception {
         when(auth.authenticate((String) null)).thenReturn(null);
 
-        mvc.perform(get("/api/roles")).andExpect(status().isUnauthorized())
+        mvc.perform(get(ApiConstants.ROLE_PATH)).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(401))
                 .andExpect(jsonPath("$.message").value("登录已过期，请重新登录"));
         verifyNoInteractions(catalog);
@@ -77,7 +78,7 @@ class AuthInterceptorTest {
     void sufficientPermissionIsAllowed() throws Exception {
         when(catalog.grantedAny(identity, "role:list")).thenReturn(true);
 
-        mvc.perform(get("/api/roles").header("Authorization", "Bearer " + TOKEN))
+        mvc.perform(get(ApiConstants.ROLE_PATH).header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk());
     }
 
@@ -85,7 +86,7 @@ class AuthInterceptorTest {
     void missingPermissionIsForbidden() throws Exception {
         when(catalog.grantedAny(identity, "role:list")).thenReturn(false);
 
-        mvc.perform(get("/api/roles").header("Authorization", "Bearer " + TOKEN))
+        mvc.perform(get(ApiConstants.ROLE_PATH).header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403))
                 .andExpect(jsonPath("$.message").value("无权执行此操作"));
@@ -102,10 +103,10 @@ class AuthInterceptorTest {
 
     @Test
     void classLevelPermissionCoversEveryMethod() throws Exception {
-        mvc.perform(get("/api/videos/page").header("Authorization", "Bearer " + TOKEN))
+        mvc.perform(get(ApiConstants.VIDEO_PATH + "/page").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isForbidden());
         when(catalog.grantedAny(identity, "video:list")).thenReturn(true);
-        mvc.perform(get("/api/videos/page").header("Authorization", "Bearer " + TOKEN))
+        mvc.perform(get(ApiConstants.VIDEO_PATH + "/page").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk());
     }
 
@@ -114,14 +115,14 @@ class AuthInterceptorTest {
         when(catalog.grantedAny(any(), anyString())).thenReturn(true);
         when(catalog.grantedAny(identity, "video:sync")).thenReturn(false);
 
-        mvc.perform(post("/api/videos/sync").header("X-Requested-With", "joykit")
+        mvc.perform(post(ApiConstants.VIDEO_PATH + "/sync").header("X-Requested-With", "joykit")
                         .header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isForbidden());
     }
 
     @Test
     void authenticatedEndpointsNeedNoPermissionAndExposeIdentity() throws Exception {
-        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + TOKEN))
+        mvc.perform(get(ApiConstants.AUTH_ME_PATH).header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk())
                 .andExpect(content().string("alice"));
         verifyNoInteractions(catalog);
@@ -130,7 +131,7 @@ class AuthInterceptorTest {
     @Test
     void anonymousEndpointsDoNotExposeIdentity() throws Exception {
         // 匿名接口不做登录校验，自然也没有身份可取
-        mvc.perform(post("/api/auth/login").header("X-Requested-With", "joykit"))
+        mvc.perform(post(ApiConstants.AUTH_LOGIN_PATH).header("X-Requested-With", "joykit"))
                 .andExpect(status().isOk())
                 .andExpect(content().string("none"));
     }
@@ -161,11 +162,11 @@ class AuthInterceptorTest {
         // 路径不存在或方法不匹配时请求到不了拦截器：未登录的人一律 401，不能靠 404/405 探测接口
         mvc.perform(get("/api/ghost")).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.message").value("登录已过期，请重新登录"));
-        mvc.perform(get("/api/roles/page")).andExpect(status().isUnauthorized());
+        mvc.perform(get(ApiConstants.ROLE_PATH + "/page")).andExpect(status().isUnauthorized());
         verifyNoInteractions(auth, catalog);
 
         // 匿名接口和 /api 之外的路径不受影响
-        mvc.perform(get("/api/auth/login")).andExpect(status().isMethodNotAllowed());
+        mvc.perform(get(ApiConstants.AUTH_LOGIN_PATH)).andExpect(status().isMethodNotAllowed());
         mvc.perform(get("/ghost")).andExpect(status().isNotFound());
     }
 
@@ -186,20 +187,20 @@ class AuthInterceptorTest {
         @RequirePermission({"role:list", "user:assign"})
         String any() { return "any"; }
 
-        @GetMapping("/api/roles")
+        @GetMapping(ApiConstants.ROLE_PATH)
         @RequirePermission("role:list")
         String roles() { return "roles"; }
 
         @GetMapping("/api/undeclared")
         String undeclared() { return "undeclared"; }
 
-        @GetMapping("/api/auth/me")
+        @GetMapping(ApiConstants.AUTH_ME_PATH)
         String me(jakarta.servlet.http.HttpServletRequest request) {
             AuthService.Identity identity = AuthInterceptor.identity(request);
             return identity == null ? "none" : identity.account();
         }
 
-        @PostMapping("/api/auth/login")
+        @PostMapping(ApiConstants.AUTH_LOGIN_PATH)
         String anonymous(jakarta.servlet.http.HttpServletRequest request) {
             return AuthInterceptor.identity(request) == null ? "none" : "leak";
         }
@@ -213,10 +214,10 @@ class AuthInterceptorTest {
     @RestController
     @RequirePermission("video:list")
     static class VideoController {
-        @GetMapping("/api/videos/page")
+        @GetMapping(ApiConstants.VIDEO_PATH + "/page")
         String videos() { return "videos"; }
 
-        @PostMapping("/api/videos/sync")
+        @PostMapping(ApiConstants.VIDEO_PATH + "/sync")
         @RequirePermission("video:sync")
         String sync() { return "sync"; }
     }

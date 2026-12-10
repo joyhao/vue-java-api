@@ -31,7 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @Tag(name = "视频管理", description = "")
 @RestController
-@RequestMapping(ApiConstants.API_PREFIX + "/videos")
+@RequestMapping(ApiConstants.VIDEO_PATH)
 @DevOnlyController
 @RequirePermission(Permissions.VIDEO_LIST)
 public class VideoController {

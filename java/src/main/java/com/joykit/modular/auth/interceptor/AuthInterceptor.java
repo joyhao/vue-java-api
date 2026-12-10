@@ -4,12 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.joykit.common.annotation.RequirePermission;
 import com.joykit.common.constants.ApiConstants;
 import com.joykit.common.result.Result;
+import com.joykit.modular.auth.constants.AnonymousPaths;
+import com.joykit.modular.auth.constants.AuthenticatedPaths;
 import com.joykit.modular.auth.controller.AuthController;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.PermissionCatalog;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -25,26 +26,30 @@ import org.springframework.web.servlet.HandlerInterceptor;
 @Component
 @RequiredArgsConstructor
 public class AuthInterceptor implements HandlerInterceptor {
-    /** 匿名接口：不需要登录 */
-    private static final Set<String> ANONYMOUS_PATHS = Set.of(
-            "/api/auth/login", "/api/auth/register", "/api/auth/refresh");
-    /** 登录即可访问、不需要功能权限的接口 */
-    private static final Set<String> AUTHENTICATED_PATHS = Set.of("/api/auth/me", "/api/auth/logout");
-    /** 校验通过的用户身份放在这个请求属性里，后面的控制器直接取用，不必再校验一次令牌 */
-    public static final String IDENTITY_ATTRIBUTE = AuthInterceptor.class.getName() + ".identity";
+    /**
+     * 校验通过的用户身份放在这个请求属性里，后面的控制器直接取用，不必再校验一次令牌
+     */
+    static String name = AuthInterceptor.class.getName();
+
+    public static final String IDENTITY_ATTRIBUTE = name + ".identity";
 
     private final ObjectMapper objectMapper;
     private final AuthService auth;
     private final PermissionCatalog permissions;
 
-    /** 取出当前登录用户；没有经过本拦截器的请求返回 null */
+    /**
+     * 取出当前登录用户；没有经过本拦截器的请求返回 null
+     */
     public static AuthService.Identity identity(HttpServletRequest request) {
         return (AuthService.Identity) request.getAttribute(IDENTITY_ATTRIBUTE);
+
     }
 
-    /** 这个路径是否要求功能权限：匿名接口和仅需登录的接口不要求 */
+    /**
+     * 这个路径是否要求功能权限：匿名接口和仅需登录的接口不要求
+     */
     static boolean requiresPermission(String path) {
-        return !ANONYMOUS_PATHS.contains(path) && !AUTHENTICATED_PATHS.contains(path);
+        return !AnonymousPaths.PATHS.contains(path) && !AuthenticatedPaths.PATHS.contains(path);
     }
 
     /**
@@ -52,7 +57,7 @@ public class AuthInterceptor implements HandlerInterceptor {
      * /api 下需要登录的路径，对未登录的人统一回答 401，不透露接口是否存在。
      */
     public static boolean hidesFromAnonymous(String path) {
-        return path.startsWith(ApiConstants.API_PREFIX + "/") && !ANONYMOUS_PATHS.contains(path);
+        return path.startsWith(ApiConstants.API_PREFIX + "/") && !AnonymousPaths.PATHS.contains(path);
     }
 
     @Override
@@ -67,12 +72,12 @@ public class AuthInterceptor implements HandlerInterceptor {
             }
         }
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        if (ANONYMOUS_PATHS.contains(path)) return true;
+        if (AnonymousPaths.PATHS.contains(path)) return true;
 
         AuthService.Identity identity = auth.authenticate(AuthController.token(request));
         if (identity == null) return reject(response, 401, "登录已过期，请重新登录");
         request.setAttribute(IDENTITY_ATTRIBUTE, identity);
-        if (AUTHENTICATED_PATHS.contains(path)) return true;
+        if (AuthenticatedPaths.PATHS.contains(path)) return true;
 
         String[] required = requiredPermission(handler);
         if (required == null || required.length == 0) {
@@ -87,7 +92,9 @@ public class AuthInterceptor implements HandlerInterceptor {
         return true;
     }
 
-    /** 方法上的声明优先于类上的；都没有返回 null */
+    /**
+     * 方法上的声明优先于类上的；都没有返回 null
+     */
     static String[] requiredPermission(Object handler) {
         if (!(handler instanceof HandlerMethod handlerMethod)) return null;
         RequirePermission onMethod = AnnotatedElementUtils.findMergedAnnotation(

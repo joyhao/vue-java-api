@@ -1,5 +1,6 @@
 package com.joykit.modular.auth;
 
+import com.joykit.common.constants.ApiConstants;
 import com.joykit.common.exception.GlobalExceptionHandler;
 import com.joykit.modular.auth.controller.AuthController;
 import com.joykit.modular.auth.service.AuthService;
@@ -36,7 +37,7 @@ class RegisterTest {
 
     @Test
     void registrationSucceeds() throws Exception {
-        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
+        mvc.perform(post(ApiConstants.AUTH_REGISTER_PATH).contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.data").value(true));
         // 注册每次要跑 PBKDF2，必须先过 IP 限流再进业务
         verify(limiter).checkRegisterAllowed("127.0.0.1");
@@ -48,7 +49,7 @@ class RegisterTest {
         doThrow(new com.joykit.common.exception.BusinessException(
                 com.joykit.common.exception.BusinessException.Kind.RATE_LIMITED, "注册过于频繁，请稍后再试"))
                 .when(limiter).checkRegisterAllowed("127.0.0.1");
-        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
+        mvc.perform(post(ApiConstants.AUTH_REGISTER_PATH).contentType(MediaType.APPLICATION_JSON).content(VALID_BODY))
                 .andExpect(status().isTooManyRequests());
         verifyNoInteractions(service);
     }
@@ -56,14 +57,14 @@ class RegisterTest {
     @Test
     void duplicateAccountReturnsConflict() throws Exception {
         doThrow(new DuplicateKeyException("duplicate key violates user_account_pkey")).when(service).register(anyString(), anyString());
-        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post(ApiConstants.AUTH_REGISTER_PATH).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"account\":\"test_user\",\"password\":\"TestPassword123\",\"confirmPassword\":\"TestPassword123\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value("账号已存在"));
     }
 
     @Test
     void mismatchedPasswordsNeverReachService() throws Exception {
-        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post(ApiConstants.AUTH_REGISTER_PATH).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"account\":\"test_user\",\"password\":\"TestPassword123\",\"confirmPassword\":\"different\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.data.errors.passwordConfirmed[0]").value("两次密码不一致"));
@@ -73,7 +74,7 @@ class RegisterTest {
 
     @Test
     void invalidAccountAndShortPasswordAreRejected() throws Exception {
-        mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post(ApiConstants.AUTH_REGISTER_PATH).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"account\":\"1\",\"password\":\"short\",\"confirmPassword\":\"short\"}"))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(service);

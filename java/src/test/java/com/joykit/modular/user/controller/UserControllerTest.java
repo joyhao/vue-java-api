@@ -1,6 +1,7 @@
 package com.joykit.modular.user.controller;
 
 
+import com.joykit.common.constants.ApiConstants;
 import com.joykit.common.exception.GlobalExceptionHandler;
 import com.joykit.common.filter.TraceIdFilter;
 import com.joykit.common.result.Result;
@@ -93,33 +94,33 @@ class UserControllerTest {
 
     @Test
     void crudAndPagination() throws Exception {
-        mvc.perform(post("/api/users").contentType("application/json").content(INPUT))
+        mvc.perform(post(ApiConstants.USER_PATH).contentType("application/json").content(INPUT))
             .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200))
             .andExpect(jsonPath("$.data.id").value("1"));
-        mvc.perform(post("/api/users/page").contentType("application/json")
+        mvc.perform(post(ApiConstants.USER_PATH + "/page").contentType("application/json")
             .content("{\"pageIndex\":1,\"pageSize\":10,\"keyword\":\"测试\"}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
             .andExpect(jsonPath("$.data.list[0].name").value("测试用户"));
-        mvc.perform(get("/api/users/1")).andExpect(status().isOk());
-        mvc.perform(put("/api/users/1").contentType("application/json").content(INPUT.replace("测试用户", "更新用户")))
+        mvc.perform(get(ApiConstants.USER_PATH + "/1")).andExpect(status().isOk());
+        mvc.perform(put(ApiConstants.USER_PATH + "/1").contentType("application/json").content(INPUT.replace("测试用户", "更新用户")))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.name").value("更新用户"));
-        mvc.perform(delete("/api/users/1")).andExpect(status().isOk())
+        mvc.perform(delete(ApiConstants.USER_PATH + "/1")).andExpect(status().isOk())
             .andExpect(jsonPath("$.data.deletedCount").value(1));
-        mvc.perform(get("/api/users/1")).andExpect(status().isNotFound());
-        mvc.perform(delete("/api/users/1")).andExpect(status().isNotFound());
+        mvc.perform(get(ApiConstants.USER_PATH + "/1")).andExpect(status().isNotFound());
+        mvc.perform(delete(ApiConstants.USER_PATH + "/1")).andExpect(status().isNotFound());
     }
 
     @Test
     void rejectsInvalidParameters() throws Exception {
-        mvc.perform(post("/api/users/page").contentType("application/json").content("{\"pageIndex\":0}"))
+        mvc.perform(post(ApiConstants.USER_PATH + "/page").contentType("application/json").content("{\"pageIndex\":0}"))
             .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/users/page").contentType("application/json").content("{\"pageSize\":1001}"))
+        mvc.perform(post(ApiConstants.USER_PATH + "/page").contentType("application/json").content("{\"pageSize\":1001}"))
             .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/users/page").contentType("application/json")
+        mvc.perform(post(ApiConstants.USER_PATH + "/page").contentType("application/json")
             .content("{\"keyword\":\"" + "a".repeat(101) + "\"}"))
             .andExpect(status().isBadRequest());
-        mvc.perform(get("/api/users/-1")).andExpect(status().isBadRequest());
-        mvc.perform(post("/api/users").contentType("application/json").content("{\"name\":\" \",\"status\":2}"))
+        mvc.perform(get(ApiConstants.USER_PATH + "/-1")).andExpect(status().isBadRequest());
+        mvc.perform(post(ApiConstants.USER_PATH).contentType("application/json").content("{\"name\":\" \",\"status\":2}"))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data.errors.name").isArray());
     }
 
@@ -127,22 +128,22 @@ class UserControllerTest {
     void creatingAUserRequiresALoginAccountAndPassword() throws Exception {
         String profile = "\"name\":\"测试用户\",\"status\":1";
         // 没有账号：建出来的用户无法登录，所以是必填
-        mvc.perform(post("/api/users").contentType("application/json")
+        mvc.perform(post(ApiConstants.USER_PATH).contentType("application/json")
                 .content("{\"password\":\"Passw0rd!\"," + profile + "}"))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data.errors.account").isArray());
         // 没有密码
-        mvc.perform(post("/api/users").contentType("application/json")
+        mvc.perform(post(ApiConstants.USER_PATH).contentType("application/json")
                 .content("{\"account\":\"testuser\"," + profile + "}"))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data.errors.password").isArray());
         // 账号和密码的规则与注册相同
-        mvc.perform(post("/api/users").contentType("application/json")
+        mvc.perform(post(ApiConstants.USER_PATH).contentType("application/json")
                 .content("{\"account\":\"ab\",\"password\":\"short\"," + profile + "}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.data.errors.account").isArray())
             .andExpect(jsonPath("$.data.errors.password").isArray());
         // 修改资料不需要、也不接受改账号：只提交资料即可
-        mvc.perform(post("/api/users").contentType("application/json").content(INPUT)).andExpect(status().isOk());
-        mvc.perform(put("/api/users/1").contentType("application/json")
+        mvc.perform(post(ApiConstants.USER_PATH).contentType("application/json").content(INPUT)).andExpect(status().isOk());
+        mvc.perform(put(ApiConstants.USER_PATH + "/1").contentType("application/json")
                 .content("{" + profile.replace("测试用户", "更新用户") + "}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.name").value("更新用户"))
             .andExpect(jsonPath("$.data.account").value("testuser"));
@@ -150,15 +151,15 @@ class UserControllerTest {
 
     @Test
     void batchAndDeleteAllRequireValidInput() throws Exception {
-        mvc.perform(post("/api/users").contentType("application/json").content(INPUT));
-        mvc.perform(post("/api/users/batch-delete").contentType("application/json").content("{\"ids\":[]}"))
+        mvc.perform(post(ApiConstants.USER_PATH).contentType("application/json").content(INPUT));
+        mvc.perform(post(ApiConstants.USER_PATH + "/batch-delete").contentType("application/json").content("{\"ids\":[]}"))
             .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/users/batch-delete").contentType("application/json").content("{\"ids\":[\"1\",\"1\"]}"))
+        mvc.perform(post(ApiConstants.USER_PATH + "/batch-delete").contentType("application/json").content("{\"ids\":[\"1\",\"1\"]}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.deletedCount").value(1));
-        mvc.perform(post("/api/users").contentType("application/json").content(INPUT));
-        mvc.perform(post("/api/users/delete-all").contentType("application/json").content("{\"confirmation\":\"wrong\"}"))
+        mvc.perform(post(ApiConstants.USER_PATH).contentType("application/json").content(INPUT));
+        mvc.perform(post(ApiConstants.USER_PATH + "/delete-all").contentType("application/json").content("{\"confirmation\":\"wrong\"}"))
             .andExpect(status().isBadRequest());
-        mvc.perform(post("/api/users/delete-all").contentType("application/json").content("{\"confirmation\":\"删除全部用户\"}"))
+        mvc.perform(post(ApiConstants.USER_PATH + "/delete-all").contentType("application/json").content("{\"confirmation\":\"删除全部用户\"}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.deletedCount").value(1));
     }
 

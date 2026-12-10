@@ -1,5 +1,6 @@
 package com.joykit.modular.auth.controller;
 
+import com.joykit.common.constants.ApiConstants;
 import com.joykit.common.exception.BusinessException;
 import com.joykit.common.result.Result;
 import com.joykit.modular.auth.dto.LoginDTO;
@@ -29,7 +30,7 @@ import java.time.Instant;
 @RequiredArgsConstructor
 @Tag(name = "认证管理")
 @RestController
-@RequestMapping("/api/auth")
+@RequestMapping(ApiConstants.AUTH_PATH)
 public class AuthController {
     private final AuthService auth;
     private final LoginRateLimiter rateLimiter;
@@ -156,6 +157,6 @@ public class AuthController {
 
     private static String refreshCookieHeader(String token, long maxAge, HttpServletRequest request) {
         return ResponseCookie.from("joykit_refresh", token).httpOnly(true).secure(request.isSecure())
-                .sameSite("Strict").path("/api/auth").maxAge(maxAge).build().toString();
+                .sameSite("Strict").path(ApiConstants.AUTH_PATH).maxAge(maxAge).build().toString();
     }
 }
