@@ -7,8 +7,10 @@ import com.joykit.common.exception.BusinessException;
 import com.joykit.modular.auth.mapper.UserAccountMapper;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.PasswordHasher;
+import com.joykit.modular.role.vo.RoleVO;
 import com.joykit.common.result.PageResult;
 import com.joykit.common.result.Result;
+import com.joykit.common.util.Utils;
 import com.joykit.modular.user.vo.UserDeleteVO;
 import com.joykit.modular.user.dto.UserCreateDTO;
 import com.joykit.modular.user.dto.UserQueryDTO;
@@ -16,11 +18,13 @@ import com.joykit.modular.user.dto.UserSaveDTO;
 import com.joykit.modular.user.mapper.UserMapper;
 import com.joykit.modular.user.mapping.UserMapping;
 import com.joykit.modular.user.po.UserPO;
+import com.joykit.modular.user.service.UserRoleService;
 import com.joykit.modular.user.service.UserService;
 import com.joykit.modular.user.vo.UserVO;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import lombok.RequiredArgsConstructor;
@@ -39,6 +43,7 @@ public class UserServiceImpl implements UserService {
     private final UserAccountMapper userAccountMapper;
     private final UserMapping userMapping;
     private final AuthService auth;
+    private final UserRoleService userRoleService;
     private final TransactionTemplate transaction;
     private static final int DELETE_ALL_BATCH_SIZE = UserConstants.DELETE_ALL_BATCH_SIZE;
     private static final int MAX_PAGE_INDEX = UserConstants.MAX_PAGE_INDEX;
@@ -48,24 +53,38 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Result<PageResult<UserVO>> findPage(UserQueryDTO dto) {
-
+        int pageSize =  dto.getPageSize();
         String keyword = dto.getKeyword() == null ? "" : dto.getKeyword();
         boolean hasKeyword = StringUtils.hasText(keyword);
         // trigram 索引至少要 3 个字符才拆得出三元组；更短的关键词只能顺序扫描
         boolean indexed = keyword.codePointCount(0, keyword.length()) >= TRIGRAM_MIN_CHARS;
-        boolean withCount = !Boolean.FALSE.equals(dto.getWithCount());
-        long cap = (long) MAX_PAGE_INDEX * dto.getPageSize();
-        long offset = (long) (dto.getPageIndex() - 1) * dto.getPageSize();
+        // 传 true 或者不传（null）都统计总数，只有显式传 false 才跳过统计总记录数
+        boolean withCount = dto.getWithCount() == null || dto.getWithCount();
+
+        // 可展示的记录上限 = 最大页码 × 每页条数，给 total 封顶，避免前端生成过多页码
+        long cap = (long) MAX_PAGE_INDEX * pageSize;
+
+        // 跳过的行数
+        long offset = (long) (dto.getPageIndex() - 1) * pageSize;
+
+
         List<UserPO> records;
+
         Long total = null;
+
+
         if (hasKeyword && indexed) {
-            String pattern = likePattern(keyword);
-            records = userMapper.searchByKeyword(pattern, offset, dto.getPageSize());
-            if (withCount) total = Math.min(userMapper.countKeywordMatches(pattern, cap + 1), cap);
+            String pattern = Utils.contains(keyword);
+            records = userMapper.searchByKeyword(pattern, offset, pageSize);
+            if (withCount) {
+                total = Math.min(userMapper.countKeywordMatches(pattern, cap + 1), cap);
+            }
+
+
         } else if (hasKeyword) {
             // 短关键词：没有索引可用，限制单条语句的执行时间，防止拖垮数据库
             userMapper.setStatementTimeout(SHORT_KEYWORD_TIMEOUT_MS);
-            String pattern = likePattern(keyword);
+            String pattern = Utils.contains(keyword);
             var query = new LambdaQueryWrapper<UserPO>()
                     .and(condition -> condition.apply("name ILIKE {0} ESCAPE '!'", pattern)
                             .or().apply("email ILIKE {0} ESCAPE '!'", pattern)
@@ -90,7 +109,12 @@ public class UserServiceImpl implements UserService {
             records = userMapper.pageByOffset(offset, dto.getPageSize());
             if (withCount) total = estimatedTotal(dto.getPageSize());
         }
-        return Result.success(new PageResult<>(total, userMapping.poToVo(records)));
+        List<UserVO> users = userMapping.poToVo(records);
+        Map<Long, List<RoleVO>> roles = userRoleService.findRolesByUserIds(
+                users.stream().map(UserVO::getId).toList());
+        users.forEach(user -> user.setRoles(
+                user.getId() == null ? List.of() : roles.getOrDefault(user.getId(), List.of())));
+        return Result.success(new PageResult<>(total, users));
     }
 
     /**
@@ -103,13 +127,6 @@ public class UserServiceImpl implements UserService {
             if (cause instanceof java.sql.SQLException sql && "57014".equals(sql.getSQLState())) return true;
         }
         return false;
-    }
-
-    /**
-     * 把用户输入转成 LIKE 模式，转义通配符，避免 “%” “_” 被当成通配符
-     */
-    private static String likePattern(String keyword) {
-        return "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 
     /**

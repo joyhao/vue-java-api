@@ -25,14 +25,18 @@ import com.joykit.modular.auth.po.UserAccountPO;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.PasswordHasher;
 import com.joykit.modular.auth.service.impl.TestTransactions;
+import com.joykit.modular.role.vo.RoleVO;
 import com.joykit.modular.user.dto.UserCreateDTO;
 import com.joykit.modular.user.dto.UserQueryDTO;
 import com.joykit.modular.user.dto.UserSaveDTO;
 import com.joykit.modular.user.mapper.UserMapper;
 import com.joykit.modular.user.mapping.UserMapping;
 import com.joykit.modular.user.po.UserPO;
+import com.joykit.modular.user.service.UserRoleService;
 import com.joykit.modular.user.service.impl.UserServiceImpl;
+import com.joykit.modular.user.vo.UserVO;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,13 +50,15 @@ class UserServiceImplTest {
     private final UserMapper userMapper = mock(UserMapper.class);
     private final UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
     private final AuthService auth = mock(AuthService.class);
+    private final UserRoleService userRoleService = mock(UserRoleService.class);
     private final TransactionTemplate transaction = spy(TestTransactions.local());
     private final UserServiceImpl service = new UserServiceImpl(
-            userMapper, userAccountMapper, new UserMapping(), auth, transaction);
+            userMapper, userAccountMapper, new UserMapping(), auth, userRoleService, transaction);
     private final AtomicReference<Page<UserPO>> requestedPage = new AtomicReference<>();
 
     @BeforeEach
     void echoRequestedPage() {
+        when(userRoleService.findRolesByUserIds(any())).thenReturn(Map.of());
         when(userMapper.selectPage(any(), any())).thenAnswer(call -> {
             Page<UserPO> page = call.getArgument(0);
             requestedPage.set(page);
@@ -79,6 +85,21 @@ class UserServiceImplTest {
         assertEquals(999_999L, result.getTotal());
         // 总数由 estimateTotal 提供，取页走延迟关联，都不做精确 COUNT
         verify(userMapper, never()).selectPage(any(), any());
+    }
+
+    @Test
+    void pageResultIncludesRolesForEachUser() {
+        RoleVO role = new RoleVO();
+        role.setId(100L);
+        role.setCode("admin");
+        role.setName("管理员");
+        role.setStatus(1);
+        when(userRoleService.findRolesByUserIds(any())).thenReturn(Map.of(1L, List.of(role)));
+
+        PageResult<UserVO> result = service.findPage(new UserQueryDTO()).getData();
+
+        assertEquals(List.of(role), result.getList().get(0).getRoles());
+        verify(userRoleService).findRolesByUserIds(List.of(1L));
     }
 
     @Test
@@ -195,18 +216,6 @@ class UserServiceImplTest {
         // 通用计划会让这条语句退化成全表扫描，必须固定为定制计划
         verify(userMapper).setLocal("plan_cache_mode", "force_custom_plan");
         verify(userMapper, never()).selectPage(any(), any());
-    }
-
-    @Test
-    void rejectsTooDeepPaginationBeforeQuerying() {
-        UserQueryDTO dto = new UserQueryDTO();
-        dto.setPageIndex(100_001);
-
-        var failure = assertThrows(BusinessException.class, () -> service.findPage(dto));
-
-        assertEquals(BusinessException.Kind.VALIDATION, failure.kind());
-        verify(userMapper, never()).selectPage(any(), any());
-        verify(userMapper, never()).pageByOffset(anyLong(), anyInt());
     }
 
     @Test

@@ -15,6 +15,8 @@ export interface User extends UserInput {
   account: string
   createdAt: string
   updatedAt: string
+  /** 用户分页接口返回的角色，含已停用的角色 */
+  roles: Role[]
 }
 
 /** 新增用户：资料之外还要给出登录账号和初始密码，规则与自助注册一致 */

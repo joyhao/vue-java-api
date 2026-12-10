@@ -50,23 +50,6 @@ function search() {
   void reload()
 }
 
-// ==================== 角色列 ====================
-/** 当前页每个用户的角色：用户 ID → 角色。单页最多 100 个用户，各查一次走主键，失败时显示 — */
-const rolesByUser = ref<Record<string, Role[]>>({})
-
-async function loadRoles() {
-  const page = users.value
-  const results = await Promise.allSettled(page.map((user) => getUserRoles(user.id)))
-  // 翻页后旧页的结果直接丢弃
-  if (page !== users.value) return
-  const next: Record<string, Role[]> = {}
-  page.forEach((user, index) => {
-    const result = results[index]
-    if (result.status === 'fulfilled') next[user.id] = result.value
-  })
-  rolesByUser.value = next
-}
-
 // ==================== 新增 / 编辑 ====================
 const dialogVisible = ref(false)
 const editingId = ref<string | null>(null)
@@ -258,16 +241,6 @@ async function saveAssign() {
 
 async function refresh() {
   await load()
-  await loadRoles()
-}
-/** 翻页后再取新页用户的角色，否则拿到的是上一页的 */
-async function changePageWithRoles() {
-  await changePage()
-  await loadRoles()
-}
-async function resizePageWithRoles() {
-  await resizePage()
-  await loadRoles()
 }
 function formatDate(value: string) {
   return new Date(value).toLocaleString('zh-CN', { hour12: false })
@@ -362,9 +335,9 @@ onMounted(() => void refresh())
           </el-table-column>
           <el-table-column label="角色" min-width="220">
             <template #default="{ row }">
-              <template v-if="rolesByUser[row.id]?.length">
+              <template v-if="row.roles?.length">
                 <el-tag
-                  v-for="role in rolesByUser[row.id]"
+                  v-for="role in row.roles"
                   :key="role.id"
                   :type="role.status === 1 ? 'primary' : 'info'"
                   size="small"
@@ -372,7 +345,7 @@ onMounted(() => void refresh())
                   >{{ role.name }}</el-tag
                 >
               </template>
-              <span v-else-if="rolesByUser[row.id]" class="secondary-text">未分配</span>
+              <span v-else-if="row.roles" class="secondary-text">未分配</span>
               <span v-else class="secondary-text">—</span>
             </template>
           </el-table-column>
@@ -433,8 +406,8 @@ onMounted(() => void refresh())
           :disabled="busy"
           layout="total, sizes, prev, pager, next"
           background
-          @current-change="changePageWithRoles"
-          @size-change="resizePageWithRoles"
+          @current-change="changePage"
+          @size-change="resizePage"
         />
       </div>
     </section>

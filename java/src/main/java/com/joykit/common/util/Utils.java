@@ -1,10 +1,8 @@
 package com.joykit.common.util;
 
-/**
- * 把用户输入安全地转成 SQL LIKE 模式。
- */
-public final class LikePatterns {
-    private LikePatterns() {
+/** 通用工具方法。 */
+public final class Utils {
+    private Utils() {
     }
 
     /**

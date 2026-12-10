@@ -55,17 +55,22 @@ public interface UserMapper extends BaseMapper<UserPO> {
     /**
      * 关键字搜索取页（关键词至少 3 个字符，才能用上 trigram 索引）。
      * 不能写成 ORDER BY id DESC LIMIT：优化器会高估命中率，选择按 id 顺序扫整表来凑够 LIMIT，
-     * 稀有关键词要扫完上千万行。这里先用索引把全部命中 id 物化，再排序分页，最后按主键逐条回表。
+     * 稀有关键词要扫完上千万行。因此这里强制分四步执行：
+     * 1. MATERIALIZED 先用索引查出全部命中 id 并物化，避免优化器把 LIMIT 下推进去；
+     * 2. 只在命中 id 上排序、LIMIT/OFFSET，得到当前页的 id；
+     * 3. 用这些 id 按主键回表取完整用户行；
+     * 4. 最后按 id 倒序输出。
      */
     @Select("""
             WITH hit AS MATERIALIZED (
-                SELECT id FROM public."user"
+                SELECT id FROM "user"
                 WHERE name ILIKE #{pattern} ESCAPE '!'
                    OR email ILIKE #{pattern} ESCAPE '!'
                    OR phone ILIKE #{pattern} ESCAPE '!'
             )
-            SELECT u.* FROM (SELECT id FROM hit ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}) p
-            CROSS JOIN LATERAL (SELECT * FROM public."user" u WHERE u.id = p.id) u
+            SELECT u.*
+            FROM (SELECT id FROM hit ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}) p
+            JOIN "user" u ON u.id = p.id
             ORDER BY u.id DESC
             """)
     List<UserPO> searchByKeyword(@Param("pattern") String pattern, @Param("offset") long offset,
@@ -76,7 +81,7 @@ public interface UserMapper extends BaseMapper<UserPO> {
      */
     @Select("""
             SELECT count(*) FROM (
-                SELECT 1 FROM public."user"
+                SELECT 1 FROM "user"
                 WHERE name ILIKE #{pattern} ESCAPE '!'
                    OR email ILIKE #{pattern} ESCAPE '!'
                    OR phone ILIKE #{pattern} ESCAPE '!'

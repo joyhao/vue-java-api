@@ -1,7 +1,10 @@
 package com.joykit.modular.user.mapper;
 
 import com.joykit.modular.role.po.RolePO;
+import com.joykit.modular.user.po.UserRoleRef;
 import java.util.List;
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -23,6 +26,22 @@ public interface UserRoleMapper {
             ORDER BY r.id
             """)
     List<RolePO> selectRoles(@Param("userId") long userId);
+
+    /** 批量取本页用户的角色关联；userIds 不能为空，一次 SQL 避免逐用户查询 */
+    @Select("""
+            <script>
+            SELECT user_id AS userId, role_id AS roleId
+            FROM public.user_role
+            WHERE user_id IN
+            <foreach collection="userIds" item="userId" open="(" separator="," close=")">#{userId}</foreach>
+            ORDER BY user_id, role_id
+            </script>
+            """)
+    @ConstructorArgs({
+            @Arg(column = "userId", javaType = long.class),
+            @Arg(column = "roleId", javaType = long.class)
+    })
+    List<UserRoleRef> selectRoleRefs(@Param("userIds") List<Long> userIds);
 
     /** roleIds 不能为空 */
     @Select("""

@@ -7,7 +7,7 @@ import com.joykit.common.exception.DatabaseWrites;
 import com.joykit.common.result.DeleteCountVO;
 import com.joykit.common.result.PageResult;
 import com.joykit.common.result.Result;
-import com.joykit.common.util.LikePatterns;
+import com.joykit.common.util.Utils;
 import com.joykit.modular.auth.service.PermissionCatalog;
 import com.joykit.modular.permission.dto.PermissionCreateDTO;
 import com.joykit.modular.permission.dto.PermissionQueryDTO;
@@ -41,7 +41,7 @@ public class PermissionServiceImpl implements PermissionService {
         boolean withCount = !Boolean.FALSE.equals(dto.getWithCount());
         var query = new LambdaQueryWrapper<PermissionPO>();
         if (StringUtils.hasText(dto.getKeyword())) {
-            String pattern = LikePatterns.contains(dto.getKeyword());
+            String pattern = Utils.contains(dto.getKeyword());
             query.and(match -> match.apply("code ILIKE {0} ESCAPE '!'", pattern)
                     .or().apply("name ILIKE {0} ESCAPE '!'", pattern));
         }

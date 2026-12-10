@@ -14,9 +14,13 @@ import com.joykit.modular.role.vo.RoleVO;
 import com.joykit.modular.user.mapper.UserMapper;
 import com.joykit.modular.user.mapper.UserRoleMapper;
 import com.joykit.modular.user.po.UserPO;
+import com.joykit.modular.user.po.UserRoleRef;
 import com.joykit.modular.user.service.UserRoleService;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -39,6 +43,27 @@ public class UserRoleServiceImpl implements UserRoleService {
     public Result<List<RoleVO>> findRoles(long userId) {
         requireUser(userId);
         return Result.success(toVo(userRoleMapper.selectRoles(userId)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Long, List<RoleVO>> findRolesByUserIds(List<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) return Map.of();
+        List<UserRoleRef> refs = userRoleMapper.selectRoleRefs(userIds);
+        List<Long> roleIds = refs.stream().map(UserRoleRef::roleId).distinct().toList();
+        if (roleIds.isEmpty()) return Map.of();
+        Map<Long, RolePO> rolesById = new HashMap<>();
+        for (RolePO role : roleMapper.selectList(new LambdaQueryWrapper<RolePO>().in(RolePO::getId, roleIds))) {
+            rolesById.put(role.getId(), role);
+        }
+        Map<Long, List<RoleVO>> result = new HashMap<>();
+        for (UserRoleRef ref : refs) {
+            RolePO role = rolesById.get(ref.roleId());
+            if (role != null) {
+                result.computeIfAbsent(ref.userId(), key -> new ArrayList<>()).add(roleMapping.poToVo(role));
+            }
+        }
+        return result;
     }
 
     @Override
