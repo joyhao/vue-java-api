@@ -18,9 +18,11 @@ import com.joykit.modular.user.mapping.UserMapping;
 import com.joykit.modular.user.po.UserPO;
 import com.joykit.modular.user.service.UserService;
 import com.joykit.modular.user.vo.UserVO;
+
 import java.time.Instant;
 import java.util.List;
 import java.util.function.Supplier;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -46,17 +48,8 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Result<PageResult<UserVO>> findPage(UserQueryDTO dto) {
-        if (dto.getPageIndex() == null || dto.getPageSize() == null
-                || dto.getPageIndex() < 1 || dto.getPageIndex() > MAX_PAGE_INDEX
-                || dto.getPageSize() < 1 || dto.getPageSize() > UserConstants.MAX_PAGE_SIZE) {
-            throw new BusinessException(BusinessException.Kind.VALIDATION,
-                    "页码必须在 1 到 " + MAX_PAGE_INDEX + " 之间，每页条数必须在 1 到 "
-                            + UserConstants.MAX_PAGE_SIZE + " 之间");
-        }
-        String keyword = dto.getKeyword() == null ? "" : dto.getKeyword().trim();
-        if (keyword.length() > 100) {
-            throw new BusinessException(BusinessException.Kind.VALIDATION, "搜索关键词最多 100 字");
-        }
+
+        String keyword = dto.getKeyword() == null ? "" : dto.getKeyword();
         boolean hasKeyword = StringUtils.hasText(keyword);
         // trigram 索引至少要 3 个字符才拆得出三元组；更短的关键词只能顺序扫描
         boolean indexed = keyword.codePointCount(0, keyword.length()) >= TRIGRAM_MIN_CHARS;
@@ -75,8 +68,8 @@ public class UserServiceImpl implements UserService {
             String pattern = likePattern(keyword);
             var query = new LambdaQueryWrapper<UserPO>()
                     .and(condition -> condition.apply("name ILIKE {0} ESCAPE '!'", pattern)
-                        .or().apply("email ILIKE {0} ESCAPE '!'", pattern)
-                        .or().apply("phone ILIKE {0} ESCAPE '!'", pattern))
+                            .or().apply("email ILIKE {0} ESCAPE '!'", pattern)
+                            .or().apply("phone ILIKE {0} ESCAPE '!'", pattern))
                     .orderByDesc(UserPO::getId);
             // selectCount 关闭：总数在下面单独算
             Page<UserPO> page;
@@ -112,7 +105,9 @@ public class UserServiceImpl implements UserService {
         return false;
     }
 
-    /** 把用户输入转成 LIKE 模式，转义通配符，避免 “%” “_” 被当成通配符 */
+    /**
+     * 把用户输入转成 LIKE 模式，转义通配符，避免 “%” “_” 被当成通配符
+     */
     private static String likePattern(String keyword) {
         return "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
