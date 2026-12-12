@@ -22,7 +22,6 @@ import com.joykit.modular.user.service.UserRoleService;
 import com.joykit.modular.user.service.UserService;
 import com.joykit.modular.user.vo.UserVO;
 
-import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +31,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -95,21 +93,26 @@ public class UserServiceImpl implements UserService {
                     .or().apply("email ILIKE {0} ESCAPE '!'", pattern)
                     .or().apply("phone ILIKE {0} ESCAPE '!'", pattern));
             query.orderByDesc(UserPO::getId);
-            // selectCount 关闭：总数在下面单独算
+
             Page<UserPO> page;
+
             try {
                 Page<UserPO> p = new Page<>(pageIndex, pageSize, false);
                 page = userMapper.selectPage(p, query);
             } catch (DataAccessException exception) {
-                if (!isStatementTimeout(exception)) throw exception;
+                if (!Utils.isStatementTimeout(exception)) throw exception;
                 throw new BusinessException(
                         BusinessException.Kind.VALIDATION,
                         "没有在限定时间内搜完，请输入更完整的关键词"
                 );
             }
+
             records = page.getRecords();
-            // 短关键词的精确计数是全表扫描，只给下界：够前端显示“下一页”即可，翻页时下界跟着增长
-            if (withCount) total = offset + records.size() + (records.size() == pageSize ? 1 : 0);
+            if (withCount){
+                // 已跳过的行数 + 当前页行数；当前页满时额外 +1，提示前端可能还有下一页
+                total = offset + records.size() + (records.size() == pageSize ? 1 : 0);
+            }
+
         } else {
             // 固定用按实际参数生成的定制计划。通用计划不知道 OFFSET 的值，会改成
             // “全表扫描 + 哈希连接”，同一语句从 160ms 退化到 10 秒以上
@@ -123,20 +126,6 @@ public class UserServiceImpl implements UserService {
         users.forEach(user -> user.setRoles(
                 user.getId() == null ? List.of() : roles.getOrDefault(user.getId(), List.of())));
         return Result.success(new PageResult<>(total, users));
-    }
-
-    /**
-     * 服务端 statement_timeout 触发时返回 SQLSTATE 57014（语句被取消），
-     * Spring 不会把它翻译成 QueryTimeoutException，所以沿异常链找这个状态码。
-     */
-    private static boolean isStatementTimeout(Throwable exception) {
-        Throwable cause = exception;
-        while (cause != null) {
-            if (cause instanceof QueryTimeoutException) return true;
-            if (cause instanceof SQLException sql && "57014".equals(sql.getSQLState())) return true;
-            cause = cause.getCause();
-        }
-        return false;
     }
 
     /**
