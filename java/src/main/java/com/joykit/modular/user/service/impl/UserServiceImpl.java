@@ -22,6 +22,7 @@ import com.joykit.modular.user.service.UserRoleService;
 import com.joykit.modular.user.service.UserService;
 import com.joykit.modular.user.vo.UserVO;
 
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -128,9 +130,11 @@ public class UserServiceImpl implements UserService {
      * Spring 不会把它翻译成 QueryTimeoutException，所以沿异常链找这个状态码。
      */
     private static boolean isStatementTimeout(Throwable exception) {
-        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
-            if (cause instanceof org.springframework.dao.QueryTimeoutException) return true;
-            if (cause instanceof java.sql.SQLException sql && "57014".equals(sql.getSQLState())) return true;
+        Throwable cause = exception;
+        while (cause != null) {
+            if (cause instanceof QueryTimeoutException) return true;
+            if (cause instanceof SQLException sql && "57014".equals(sql.getSQLState())) return true;
+            cause = cause.getCause();
         }
         return false;
     }
