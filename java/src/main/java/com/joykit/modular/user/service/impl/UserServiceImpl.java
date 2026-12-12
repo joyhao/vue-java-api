@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -53,7 +54,8 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Result<PageResult<UserVO>> findPage(UserQueryDTO dto) {
-        int pageSize =  dto.getPageSize();
+        int pageSize = dto.getPageSize();
+        int pageIndex = dto.getPageIndex();
         String keyword = dto.getKeyword() == null ? "" : dto.getKeyword();
         boolean hasKeyword = StringUtils.hasText(keyword);
         // trigram 索引至少要 3 个字符才拆得出三元组；更短的关键词只能顺序扫描
@@ -82,32 +84,36 @@ public class UserServiceImpl implements UserService {
 
 
         } else if (hasKeyword) {
-            // 短关键词：没有索引可用，限制单条语句的执行时间，防止拖垮数据库
+            // 动态设置当前事务的语句超时时间，防止拖垮数据库
             userMapper.setStatementTimeout(SHORT_KEYWORD_TIMEOUT_MS);
             String pattern = Utils.contains(keyword);
-            var query = new LambdaQueryWrapper<UserPO>()
-                    .and(condition -> condition.apply("name ILIKE {0} ESCAPE '!'", pattern)
-                            .or().apply("email ILIKE {0} ESCAPE '!'", pattern)
-                            .or().apply("phone ILIKE {0} ESCAPE '!'", pattern))
-                    .orderByDesc(UserPO::getId);
+            LambdaQueryWrapper<UserPO> query = new LambdaQueryWrapper<>();
+            query.and(condition -> condition
+                    .apply("name ILIKE {0} ESCAPE '!'", pattern)
+                    .or().apply("email ILIKE {0} ESCAPE '!'", pattern)
+                    .or().apply("phone ILIKE {0} ESCAPE '!'", pattern));
+            query.orderByDesc(UserPO::getId);
             // selectCount 关闭：总数在下面单独算
             Page<UserPO> page;
             try {
-                page = userMapper.selectPage(new Page<>(dto.getPageIndex(), dto.getPageSize(), false), query);
-            } catch (org.springframework.dao.DataAccessException exception) {
+                Page<UserPO> p = new Page<>(pageIndex, pageSize, false);
+                page = userMapper.selectPage(p, query);
+            } catch (DataAccessException exception) {
                 if (!isStatementTimeout(exception)) throw exception;
-                throw new BusinessException(BusinessException.Kind.VALIDATION,
-                        "没有在限定时间内搜完，请输入更完整的关键词");
+                throw new BusinessException(
+                        BusinessException.Kind.VALIDATION,
+                        "没有在限定时间内搜完，请输入更完整的关键词"
+                );
             }
             records = page.getRecords();
             // 短关键词的精确计数是全表扫描，只给下界：够前端显示“下一页”即可，翻页时下界跟着增长
-            if (withCount) total = offset + records.size() + (records.size() == dto.getPageSize() ? 1 : 0);
+            if (withCount) total = offset + records.size() + (records.size() == pageSize ? 1 : 0);
         } else {
             // 固定用按实际参数生成的定制计划。通用计划不知道 OFFSET 的值，会改成
             // “全表扫描 + 哈希连接”，同一语句从 160ms 退化到 10 秒以上
             userMapper.setLocal("plan_cache_mode", "force_custom_plan");
-            records = userMapper.pageByOffset(offset, dto.getPageSize());
-            if (withCount) total = estimatedTotal(dto.getPageSize());
+            records = userMapper.pageByOffset(offset, pageSize);
+            if (withCount) total = estimatedTotal(pageSize);
         }
         List<UserVO> users = userMapping.poToVo(records);
         Map<Long, List<RoleVO>> roles = userRoleService.findRolesByUserIds(
