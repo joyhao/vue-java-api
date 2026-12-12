@@ -48,7 +48,9 @@ public class UserRoleServiceImpl implements UserRoleService {
     @Override
     @Transactional(readOnly = true)
     public Map<Long, List<RoleVO>> findRolesByUserIds(List<Long> userIds) {
+
         if (userIds == null || userIds.isEmpty()) return Map.of();
+
         List<UserRoleRef> refs = userRoleMapper.selectRoleRefs(userIds);
         List<Long> roleIds = refs.stream().map(UserRoleRef::roleId).distinct().toList();
         if (roleIds.isEmpty()) return Map.of();

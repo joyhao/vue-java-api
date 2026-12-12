@@ -121,10 +121,13 @@ public class UserServiceImpl implements UserService {
             if (withCount) total = estimatedTotal(pageSize);
         }
         List<UserVO> users = userMapping.poToVo(records);
+
         Map<Long, List<RoleVO>> roles = userRoleService.findRolesByUserIds(
                 users.stream().map(UserVO::getId).toList());
+
         users.forEach(user -> user.setRoles(
                 user.getId() == null ? List.of() : roles.getOrDefault(user.getId(), List.of())));
+
         return Result.success(new PageResult<>(total, users));
     }
 

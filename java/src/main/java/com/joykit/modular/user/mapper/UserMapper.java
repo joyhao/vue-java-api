@@ -46,8 +46,8 @@ public interface UserMapper extends BaseMapper<UserPO> {
      */
     @Select("""
             SELECT u.* FROM (
-                SELECT id FROM public."user" ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
-            ) k JOIN public."user" u ON u.id = k.id
+                SELECT id FROM "user" ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
+            ) k JOIN "user" u ON u.id = k.id
             ORDER BY u.id DESC
             """)
     List<UserPO> pageByOffset(@Param("offset") long offset, @Param("limit") int limit);
