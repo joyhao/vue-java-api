@@ -1,0 +1,2 @@
+# 运行时密钥，不入仓库（.gitignore 已忽略 .env）
+.env

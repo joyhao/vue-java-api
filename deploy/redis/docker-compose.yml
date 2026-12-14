@@ -1,0 +1,39 @@
+# Redis（登录会话 / 限流计数存储）的部署定义。
+# 参数与此前手工 docker run 的容器一致，并补上内存上限与健康检查；
+# 用它替代"只存在于某台机器记忆里"的 docker run 命令。
+#
+# 用法：cd deploy/redis && docker compose up -d
+# 密码不入仓库：首次使用先复制 .env.example 为 .env 并填入 REDIS_PASSWORD。
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    # Docker Desktop / WSL 重启后自动拉起（手动 docker stop 的除外）
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    environment:
+      # compose 从同目录 .env 读取并注入容器环境；密码不出现在命令行参数里
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?先在 deploy/redis/.env 里设置 REDIS_PASSWORD}
+    # exec 形式不经过 shell，redis 也不会展开环境变量，所以必须用 sh -c 包裹，
+    # 让 $$REDIS_PASSWORD 在容器内 shell 里展开（compose 先把 $$ 还原成 $）
+    command: >-
+      sh -c 'redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --requirepass "$$REDIS_PASSWORD"
+      --maxmemory 256mb
+      --maxmemory-policy noeviction'
+    volumes:
+      # 复用已存在的数据卷：容器可随时重建，持久化文件都在卷里，不丢会话
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  redis-data:
+    external: true
+    name: redis-data
