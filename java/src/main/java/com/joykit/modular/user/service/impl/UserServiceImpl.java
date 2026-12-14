@@ -270,6 +270,21 @@ public class UserServiceImpl implements UserService {
         return new BusinessException(BusinessException.Kind.NOT_FOUND, "用户不存在或已被删除");
     }
 
+    /**
+     * 数据库写入的统一包装：执行写操作并把约束冲突翻译成用户能看懂的业务异常。
+     *
+     * <p>需要这层包装的原因：create/update 里"先查重、再写入"之间存在并发空窗，
+     * 两个请求可能同时通过查重，靠数据库约束兜底时抛出的是
+     * {@code duplicate key value violates unique constraint "..."} 这类黑话，
+     * 直接冒出去就是 500，所以在这里按约束名翻译成 409 业务提示。
+     *
+     * <p>异常分流：user 表按 id 哈希分区后唯一索引必须含分区键，表上只剩 phone
+     * 的普通索引（查重已移到应用层的 requirePhoneAvailable）；全局唯一约束只有
+     * user_account 的主键。因此撞键时按约束名二分：
+     * user_account_pkey → 账号被并发抢注（"账号已存在"）；
+     * 其它 → 目前只可能是 phone 唯一性兜底（"联系电话已被其他用户使用"）。
+     * 若未来给 user 加新约束，这里要同步补分支。
+     */
     private static <T> T write(Supplier<T> action) {
         try {
             return action.get();
@@ -280,6 +295,7 @@ public class UserServiceImpl implements UserService {
                     ? accountTaken()
                     : new BusinessException(BusinessException.Kind.CONFLICT, "联系电话已被其他用户使用");
         } catch (DataIntegrityViolationException exception) {
+            // 外键等非唯一性约束冲突（如删除时仍被引用），给一句笼统但明确的提示
             throw new BusinessException(BusinessException.Kind.CONFLICT, "数据存在约束或关联，无法完成此操作");
         }
     }
