@@ -183,7 +183,8 @@ public class UserServiceImpl implements UserService {
         UserPO po = userMapping.dtoToPo(dto);
         po.setId(id);
         po.setUpdatedAt(Instant.now());
-        if (write(() -> userMapper.updateById(po)) == 0) throw notFound();
+        int updatedRows = write(() -> userMapper.updateById(po));
+        if (updatedRows == 0) throw notFound();
         // 停用用户后吊销其会话（删除同理，见下面的 delete / deleteBatch / deleteAll）。
         // 访问令牌的校验不读数据库，不会自己发现用户已经停用或被删除，
         // 不主动吊销的话，对方手里的访问令牌最长还能用 30 分钟。
@@ -208,11 +209,18 @@ public class UserServiceImpl implements UserService {
         if (ids == null || ids.isEmpty() || ids.size() > 100) {
             throw new BusinessException(BusinessException.Kind.VALIDATION, "请选择 1 到 100 个用户");
         }
-        ids.forEach(UserServiceImpl::validateId);
+        // 验证id 是否大于0
+        ids.forEach(id -> validateId(id));
+        // 去重
         List<Long> distinctIds = ids.stream().distinct().toList();
-        var query = new LambdaQueryWrapper<UserPO>().in(UserPO::getId, distinctIds);
+
+        // 操作sql 进行删除
+        var query = new LambdaQueryWrapper<UserPO>();
+        query.in(UserPO::getId, distinctIds);
         int count = write(() -> userMapper.delete(query));
-        distinctIds.forEach(auth::revokeSessions);
+
+        // 吊销对呀id的Session
+        distinctIds.forEach(id -> auth.revokeSessions(id));
         return Result.success(new UserDeleteVO(count));
     }
 
@@ -228,7 +236,7 @@ public class UserServiceImpl implements UserService {
             // 这个方法没有事务，吊销必须放在删除前面：Redis 不可用时这里抛异常，这一批一行都不会被删。
             List<Long> ids = userMapper.firstIds(DELETE_ALL_BATCH_SIZE);
             if (ids.isEmpty()) break;
-            ids.forEach(auth::revokeSessions);
+            ids.forEach(id -> auth.revokeSessions(id));
             int count = userMapper.deleteChunk(ids);
             if (count == 0) break;
             deleted += count;

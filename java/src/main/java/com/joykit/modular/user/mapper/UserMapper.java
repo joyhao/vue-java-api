@@ -16,7 +16,9 @@ public interface UserMapper extends BaseMapper<UserPO> {
      * 调用方先用它拿到这一批 id（逐个吊销会话），再按同一批 id 调 deleteChunk，
      * 这样被吊销会话的和被删除的一定是同一批用户。
      */
-    @Select("SELECT id FROM public.\"user\" ORDER BY id LIMIT #{limit}")
+    @Select("""
+            SELECT id FROM public."user" ORDER BY id LIMIT #{limit}
+            """)
     List<Long> firstIds(@Param("limit") int limit);
 
     /**
@@ -25,8 +27,8 @@ public interface UserMapper extends BaseMapper<UserPO> {
      */
     @Delete("""
             <script>
-            DELETE FROM public."user" WHERE id IN
-            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+                DELETE FROM public."user" WHERE id IN
+                <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
             </script>
             """)
     int deleteChunk(@Param("ids") List<Long> ids);
