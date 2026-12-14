@@ -10,9 +10,8 @@ import com.joykit.common.result.PageResult;
 import com.joykit.common.result.Result;
 import com.joykit.common.util.Utils;
 import com.joykit.modular.auth.service.AuthService;
-import com.joykit.modular.auth.service.PermissionCatalog;
-import com.joykit.modular.permission.mapper.PermissionMapper;
-import com.joykit.modular.permission.po.PermissionPO;
+import com.joykit.modular.authorization.service.AuthorizationService;
+import com.joykit.modular.permission.service.PermissionService;
 import com.joykit.modular.role.dto.RoleCreateDTO;
 import com.joykit.modular.role.dto.RoleQueryDTO;
 import com.joykit.modular.role.dto.RoleUpdateDTO;
@@ -22,7 +21,7 @@ import com.joykit.modular.role.mapping.RoleMapping;
 import com.joykit.modular.role.po.RolePO;
 import com.joykit.modular.role.service.RoleService;
 import com.joykit.modular.role.vo.RoleVO;
-import com.joykit.modular.user.mapper.UserRoleMapper;
+import com.joykit.modular.user.service.UserRoleService;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
@@ -40,10 +39,10 @@ public class RoleServiceImpl implements RoleService {
 
     private final RoleMapper roleMapper;
     private final RolePermissionMapper rolePermissionMapper;
-    private final UserRoleMapper userRoleMapper;
-    private final PermissionMapper permissionMapper;
+    private final UserRoleService userRoleService;
+    private final PermissionService permissionService;
     private final RoleMapping roleMapping;
-    private final PermissionCatalog catalog;
+    private final AuthorizationService authorization;
 
     @Override
     @Transactional(readOnly = true)
@@ -95,8 +94,7 @@ public class RoleServiceImpl implements RoleService {
         po.setId(id);
         po.setUpdatedAt(Instant.now());
         if (roleMapper.updateById(po) == 0) throw notFound();
-        // 停用的角色不再参与鉴权：状态变了才刷新权限缓存，改名称、描述不用
-        if (!dto.status().equals(current.getStatus())) catalog.refreshAfterCommit();
+        // 授权查询读取共享数据库；停用状态在下一次权限判断时立即生效。
         return Result.success(roleMapping.poToVo(requireRole(id)));
     }
 
@@ -106,12 +104,11 @@ public class RoleServiceImpl implements RoleService {
         RolePO role = requireRole(id);
         requireMayManage(role, operator);
         // user_role 对角色有外键（RESTRICT），先给出明确的原因，不要让数据库报错后再翻译
-        if (userRoleMapper.countByRoleIds(List.of(id)) > 0) {
+        if (userRoleService.assignedToAnyRoleIds(List.of(id))) {
             throw new BusinessException(BusinessException.Kind.CONFLICT, "该角色已分配给用户，请先解除分配");
         }
         // role_permission 对角色是级联删除，这里不用手动清理
         int count = roleMapper.deleteById(id);
-        catalog.refreshAfterCommit();
         return Result.success(new DeleteCountVO(count));
     }
 
@@ -125,11 +122,10 @@ public class RoleServiceImpl implements RoleService {
         List<Long> distinctIds = ids.stream().distinct().toList();
         List<RolePO> roles = roleMapper.selectList(new LambdaQueryWrapper<RolePO>().in(RolePO::getId, distinctIds));
         roles.forEach(role -> requireMayManage(role, operator));
-        if (userRoleMapper.countByRoleIds(distinctIds) > 0) {
+        if (userRoleService.assignedToAnyRoleIds(distinctIds)) {
             throw new BusinessException(BusinessException.Kind.CONFLICT, "选中的角色里有已分配给用户的角色，请先解除分配");
         }
         int count = roleMapper.delete(new LambdaQueryWrapper<RolePO>().in(RolePO::getId, distinctIds));
-        catalog.refreshAfterCommit();
         return Result.success(new DeleteCountVO(count));
     }
 
@@ -157,8 +153,7 @@ public class RoleServiceImpl implements RoleService {
         List<Long> wanted = permissionIds.stream().distinct().sorted().toList();
         if (!wanted.isEmpty()) {
             // 先确认功能都存在，否则外键报错只能给出一句笼统的提示
-            long found = permissionMapper.selectCount(new LambdaQueryWrapper<PermissionPO>().in(PermissionPO::getId, wanted));
-            if (found != wanted.size()) {
+            if (!permissionService.allIdsExist(wanted)) {
                 throw new BusinessException(BusinessException.Kind.CONFLICT, "包含不存在的功能，请刷新后重试");
             }
         }
@@ -171,8 +166,7 @@ public class RoleServiceImpl implements RoleService {
         if (!toRemove.isEmpty()) rolePermissionMapper.deleteByPermissionIds(roleId, toRemove);
         if (!toAdd.isEmpty()) DatabaseWrites.write("功能分配冲突，请刷新后重试",
                 () -> rolePermissionMapper.insertRolePermissions(roleId, toAdd));
-        // 提交后刷新权限缓存：新权限立即生效，相关用户不用重新登录
-        catalog.refreshAfterCommit();
+        // 权限映射来自共享数据库，下一次请求即可使用新分配结果，无需重新登录。
         return Result.success(toStrings(wanted));
     }
 
@@ -182,8 +176,7 @@ public class RoleServiceImpl implements RoleService {
      */
     private List<Long> effectivePermissionIds(RolePO role) {
         if (!isSuperAdminRole(role)) return rolePermissionMapper.selectPermissionIds(role.getId());
-        return permissionMapper.selectList(new LambdaQueryWrapper<PermissionPO>().orderByAsc(PermissionPO::getCode))
-                .stream().map(PermissionPO::getId).toList();
+        return permissionService.findAllIds();
     }
 
     private static boolean isSuperAdminRole(RolePO role) {
@@ -200,7 +193,7 @@ public class RoleServiceImpl implements RoleService {
      * 有这两个权限的人可以把它分配给自己（或者把所有超级管理员一起停用），所以只允许超级管理员动它。
      */
     private void requireMayManage(RolePO role, AuthService.Identity operator) {
-        if (isSuperAdminRole(role) && !catalog.isSuperAdmin(operator)) {
+        if (isSuperAdminRole(role) && !authorization.isSuperAdmin(operator.roles())) {
             throw new BusinessException(BusinessException.Kind.FORBIDDEN, "只有超级管理员才能修改超级管理员角色");
         }
     }

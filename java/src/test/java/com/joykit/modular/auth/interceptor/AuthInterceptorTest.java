@@ -20,7 +20,7 @@ import com.joykit.common.annotation.RequirePermission;
 import com.joykit.common.constants.ApiConstants;
 import com.joykit.common.exception.GlobalExceptionHandler;
 import com.joykit.modular.auth.service.AuthService;
-import com.joykit.modular.auth.service.PermissionCatalog;
+import com.joykit.modular.authorization.service.PermissionCatalog;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -76,7 +76,7 @@ class AuthInterceptorTest {
 
     @Test
     void sufficientPermissionIsAllowed() throws Exception {
-        when(catalog.grantedAny(identity, "role:list")).thenReturn(true);
+        when(catalog.grantedAny(identity.roles(), "role:list")).thenReturn(true);
 
         mvc.perform(get(ApiConstants.ROLE_PATH).header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk());
@@ -84,7 +84,7 @@ class AuthInterceptorTest {
 
     @Test
     void missingPermissionIsForbidden() throws Exception {
-        when(catalog.grantedAny(identity, "role:list")).thenReturn(false);
+        when(catalog.grantedAny(identity.roles(), "role:list")).thenReturn(false);
 
         mvc.perform(get(ApiConstants.ROLE_PATH).header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isForbidden())
@@ -105,7 +105,7 @@ class AuthInterceptorTest {
     void classLevelPermissionCoversEveryMethod() throws Exception {
         mvc.perform(get(ApiConstants.VIDEO_PATH + "/page").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isForbidden());
-        when(catalog.grantedAny(identity, "video:list")).thenReturn(true);
+        when(catalog.grantedAny(identity.roles(), "video:list")).thenReturn(true);
         mvc.perform(get(ApiConstants.VIDEO_PATH + "/page").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk());
     }
@@ -113,7 +113,7 @@ class AuthInterceptorTest {
     @Test
     void methodLevelPermissionOverridesClassLevel() throws Exception {
         when(catalog.grantedAny(any(), anyString())).thenReturn(true);
-        when(catalog.grantedAny(identity, "video:sync")).thenReturn(false);
+        when(catalog.grantedAny(identity.roles(), "video:sync")).thenReturn(false);
 
         mvc.perform(post(ApiConstants.VIDEO_PATH + "/sync").header("X-Requested-With", "joykit")
                         .header("Authorization", "Bearer " + TOKEN))
@@ -148,11 +148,11 @@ class AuthInterceptorTest {
     @Test
     void anyOfTheDeclaredPermissionsIsEnough() throws Exception {
         // “分配角色”要用到角色列表：只持有 user:assign 的人也必须能访问 /roles/all
-        when(catalog.grantedAny(identity, "role:list", "user:assign")).thenReturn(true);
+        when(catalog.grantedAny(identity.roles(), "role:list", "user:assign")).thenReturn(true);
         mvc.perform(get("/api/any").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isOk());
 
-        when(catalog.grantedAny(identity, "role:list", "user:assign")).thenReturn(false);
+        when(catalog.grantedAny(identity.roles(), "role:list", "user:assign")).thenReturn(false);
         mvc.perform(get("/api/any").header("Authorization", "Bearer " + TOKEN))
                 .andExpect(status().isForbidden());
     }

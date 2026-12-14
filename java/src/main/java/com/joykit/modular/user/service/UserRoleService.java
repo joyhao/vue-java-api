@@ -20,4 +20,7 @@ public interface UserRoleService {
      * 角色变更后该用户的会话会被吊销，需要重新登录才能拿到带新角色的令牌。
      */
     Result<List<RoleVO>> assign(long userId, List<Long> roleIds, AuthService.Identity operator);
+
+    /** Used by the role module to enforce the user-role foreign-key rule before deletion. */
+    boolean assignedToAnyRoleIds(List<Long> roleIds);
 }

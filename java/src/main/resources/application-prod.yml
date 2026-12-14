@@ -19,6 +19,8 @@ spring:
       enabled: false
 
 app:
+  auth:
+    refresh-cookie-secure: true
   dev-access:
     allow-default-profile: false
 

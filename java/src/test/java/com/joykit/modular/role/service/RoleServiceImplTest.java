@@ -14,9 +14,8 @@ import static org.mockito.Mockito.when;
 import com.joykit.common.constants.AuthConstants;
 import com.joykit.common.exception.BusinessException;
 import com.joykit.modular.auth.service.AuthService;
-import com.joykit.modular.auth.service.PermissionCatalog;
-import com.joykit.modular.permission.mapper.PermissionMapper;
-import com.joykit.modular.permission.po.PermissionPO;
+import com.joykit.modular.authorization.service.AuthorizationService;
+import com.joykit.modular.permission.service.PermissionService;
 import com.joykit.modular.role.dto.RoleCreateDTO;
 import com.joykit.modular.role.dto.RoleUpdateDTO;
 import com.joykit.modular.role.mapper.RoleMapper;
@@ -24,7 +23,7 @@ import com.joykit.modular.role.mapper.RolePermissionMapper;
 import com.joykit.modular.role.mapping.RoleMapping;
 import com.joykit.modular.role.po.RolePO;
 import com.joykit.modular.role.service.impl.RoleServiceImpl;
-import com.joykit.modular.user.mapper.UserRoleMapper;
+import com.joykit.modular.user.service.UserRoleService;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.LongStream;
@@ -39,36 +38,35 @@ class RoleServiceImplTest {
 
     private final RoleMapper roleMapper = mock(RoleMapper.class);
     private final RolePermissionMapper rolePermissionMapper = mock(RolePermissionMapper.class);
-    private final UserRoleMapper userRoleMapper = mock(UserRoleMapper.class);
-    private final PermissionMapper permissionMapper = mock(PermissionMapper.class);
-    private final PermissionCatalog catalog = mock(PermissionCatalog.class);
+    private final UserRoleService userRoleService = mock(UserRoleService.class);
+    private final PermissionService permissionService = mock(PermissionService.class);
+    private final AuthorizationService authorization = mock(AuthorizationService.class);
     private final RoleServiceImpl service = new RoleServiceImpl(
-            roleMapper, rolePermissionMapper, userRoleMapper, permissionMapper, new RoleMapping(), catalog);
+            roleMapper, rolePermissionMapper, userRoleService, permissionService, new RoleMapping(), authorization);
 
     @BeforeEach
     void stubs() {
         when(roleMapper.selectById(5L)).thenReturn(role(5L, "editor", 1));
         when(roleMapper.selectById(1000L)).thenReturn(role(1000L, AuthConstants.SUPER_ADMIN_ROLE, 1));
-        when(catalog.isSuperAdmin(ROOT)).thenReturn(true);
+        when(authorization.isSuperAdmin(ROOT.roles())).thenReturn(true);
     }
 
     @Test
     void deleteRefusesWhileUsersStillHoldTheRole() {
-        when(userRoleMapper.countByRoleIds(List.of(5L))).thenReturn(2L);
+        when(userRoleService.assignedToAnyRoleIds(List.of(5L))).thenReturn(true);
 
         BusinessException error = assertThrows(BusinessException.class, () -> service.delete(5, ADMIN));
 
         assertEquals(BusinessException.Kind.CONFLICT, error.kind());
         verify(roleMapper, never()).deleteById(anyLong());
-        verifyNoInteractions(catalog);
+        verifyNoInteractions(authorization);
     }
 
     @Test
-    void deleteRefreshesThePermissionCache() {
+    void deleteRemovesAnUnassignedRole() {
         when(roleMapper.deleteById(5L)).thenReturn(1);
 
         assertEquals(1, service.delete(5, ADMIN).getData().deletedCount());
-        verify(catalog).refreshAfterCommit();
     }
 
     @Test
@@ -82,7 +80,7 @@ class RoleServiceImplTest {
                 () -> service.assignPermissions(1000, List.of(), ADMIN)).kind());
 
         verify(roleMapper, never()).updateById(any(RolePO.class));
-        verifyNoInteractions(rolePermissionMapper, userRoleMapper);
+        verifyNoInteractions(rolePermissionMapper, userRoleService);
     }
 
     @Test
@@ -92,16 +90,12 @@ class RoleServiceImplTest {
         // 分配权限弹窗靠它回显已勾选的项：普通角色以 role_permission 里登记的为准
         assertEquals(List.of("3", "1"), service.findPermissionIds(5).getData());
         // 普通角色不读功能表
-        verifyNoInteractions(permissionMapper);
+        verifyNoInteractions(permissionService);
     }
 
     @Test
     void superAdminPermissionsAreFixedAndNeverStored() {
-        PermissionPO first = new PermissionPO();
-        first.setId(11L);
-        PermissionPO second = new PermissionPO();
-        second.setId(12L);
-        when(permissionMapper.selectList(any())).thenReturn(List.of(first, second));
+        when(permissionService.findAllIds()).thenReturn(List.of(11L, 12L));
 
         var result = service.assignPermissions(1000, List.of(11L), ROOT);
 
@@ -109,13 +103,12 @@ class RoleServiceImplTest {
         assertEquals(List.of("11", "12"), result.getData());
         assertEquals(List.of("11", "12"), service.findPermissionIds(1000).getData());
         verifyNoInteractions(rolePermissionMapper);
-        verify(catalog, never()).refreshAfterCommit();
     }
 
     @Test
     void assignWritesOnlyTheDifference() {
         when(rolePermissionMapper.selectPermissionIds(5L)).thenReturn(List.of(1L, 2L));
-        when(permissionMapper.selectCount(any())).thenReturn(2L);
+        when(permissionService.allIdsExist(List.of(2L, 3L))).thenReturn(true);
         List<Long> wanted = List.of(3L, 2L, 3L);
 
         var result = service.assignPermissions(5, wanted, ADMIN);
@@ -123,12 +116,11 @@ class RoleServiceImplTest {
         assertEquals(List.of("2", "3"), result.getData());
         verify(rolePermissionMapper).deleteByPermissionIds(5L, List.of(1L));
         verify(rolePermissionMapper).insertRolePermissions(5L, List.of(3L));
-        verify(catalog).refreshAfterCommit();
     }
 
     @Test
     void assignRejectsPermissionsThatDoNotExist() {
-        when(permissionMapper.selectCount(any())).thenReturn(1L);
+        when(permissionService.allIdsExist(List.of(1L, 2L))).thenReturn(false);
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.assignPermissions(5, List.of(1L, 2L), ADMIN));
@@ -145,7 +137,7 @@ class RoleServiceImplTest {
                 () -> service.assignPermissions(5, tooMany, ADMIN)).kind());
         assertEquals(BusinessException.Kind.VALIDATION, assertThrows(BusinessException.class,
                 () -> service.assignPermissions(5, null, ADMIN)).kind());
-        verifyNoInteractions(rolePermissionMapper, permissionMapper);
+        verifyNoInteractions(rolePermissionMapper, permissionService);
     }
 
     @Test
@@ -171,7 +163,7 @@ class RoleServiceImplTest {
     @Test
     void batchDeleteRefusesTheWholeSelectionWhenAnyRoleIsAssigned() {
         when(roleMapper.selectList(any())).thenReturn(List.of(role(5L, "editor", 1), role(6L, "viewer", 1)));
-        when(userRoleMapper.countByRoleIds(List.of(5L, 6L))).thenReturn(1L);
+        when(userRoleService.assignedToAnyRoleIds(List.of(5L, 6L))).thenReturn(true);
 
         assertEquals(BusinessException.Kind.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.deleteBatch(List.of(5L, 6L, 5L), ADMIN)).kind());
@@ -179,23 +171,19 @@ class RoleServiceImplTest {
     }
 
     @Test
-    void batchDeleteRemovesDistinctIdsAndRefreshesTheCache() {
+    void batchDeleteRemovesDistinctIds() {
         when(roleMapper.selectList(any())).thenReturn(List.of(role(5L, "editor", 1)));
         when(roleMapper.delete(any())).thenReturn(1);
 
         assertEquals(1, service.deleteBatch(List.of(5L, 5L), ADMIN).getData().deletedCount());
-        verify(catalog).refreshAfterCommit();
     }
 
     @Test
-    void cacheIsRefreshedOnlyWhenStatusChanges() {
+    void roleStatusCanBeUpdated() {
         when(roleMapper.updateById(any(RolePO.class))).thenReturn(1);
 
         service.update(5, new RoleUpdateDTO("Editor", null, 1), ADMIN);
-        verify(catalog, never()).refreshAfterCommit();
-
         service.update(5, new RoleUpdateDTO("Editor", null, 0), ADMIN);
-        verify(catalog).refreshAfterCommit();
     }
 
     @Test

@@ -15,15 +15,9 @@ public final class AuthConstants {
     /** 令牌字符串最大长度，超长直接拒绝，不进入 JWT 解析 */
     public static final int MAX_TOKEN_LENGTH = 4096;
 
-    /** Redis 不可用后的降级窗口，期间只校验访问凭证、不查会话 */
-    public static final Duration REDIS_DEGRADE_WINDOW = Duration.ofSeconds(10);
     /** Redis 告警抑制窗口，避免停机期间每个请求都打一条日志 */
     public static final Duration WARN_SUPPRESS_WINDOW = Duration.ofSeconds(10);
-    /** 本机登出名单超过此条数时清理已过期条目 */
-    public static final int LOCAL_REVOKE_LIMIT = 1000;
 
-    /** 角色 → 功能权限缓存的存活时间；别的实例上改了权限，最迟这么久之后生效 */
-    public static final Duration PERMISSION_CACHE_TTL = Duration.ofSeconds(30);
     /** 超级管理员角色编码：拥有全部权限，且只有超级管理员能分配或修改它 */
     public static final String SUPER_ADMIN_ROLE = "super_admin";
 

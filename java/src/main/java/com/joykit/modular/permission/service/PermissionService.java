@@ -25,4 +25,10 @@ public interface PermissionService {
     Result<DeleteCountVO> delete(long id);
 
     Result<DeleteCountVO> deleteBatch(List<Long> ids);
+
+    /** Internal query contract for the role module. */
+    boolean allIdsExist(List<Long> ids);
+
+    /** Internal query contract used to materialize the super-admin grant list. */
+    List<Long> findAllIds();
 }

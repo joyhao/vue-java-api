@@ -11,14 +11,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.joykit.common.exception.BusinessException;
-import com.joykit.modular.auth.service.PermissionCatalog;
 import com.joykit.modular.permission.dto.PermissionCreateDTO;
 import com.joykit.modular.permission.dto.PermissionUpdateDTO;
 import com.joykit.modular.permission.mapper.PermissionMapper;
 import com.joykit.modular.permission.mapping.PermissionMapping;
 import com.joykit.modular.permission.po.PermissionPO;
 import com.joykit.modular.permission.service.impl.PermissionServiceImpl;
-import com.joykit.modular.role.mapper.RolePermissionMapper;
+import com.joykit.modular.role.service.RolePermissionUsage;
 import java.util.List;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,10 +26,9 @@ import org.springframework.dao.DuplicateKeyException;
 
 class PermissionServiceImplTest {
     private final PermissionMapper permissionMapper = mock(PermissionMapper.class);
-    private final RolePermissionMapper rolePermissionMapper = mock(RolePermissionMapper.class);
-    private final PermissionCatalog catalog = mock(PermissionCatalog.class);
+    private final RolePermissionUsage rolePermissionUsage = mock(RolePermissionUsage.class);
     private final PermissionServiceImpl service = new PermissionServiceImpl(
-            permissionMapper, rolePermissionMapper, new PermissionMapping(), catalog);
+            permissionMapper, rolePermissionUsage, new PermissionMapping());
 
     @BeforeEach
     void stubs() {
@@ -39,32 +37,29 @@ class PermissionServiceImplTest {
 
     @Test
     void deleteRefusesWhileRolesStillUseThePermission() {
-        when(rolePermissionMapper.countByPermissionId(5L)).thenReturn(1L);
+        when(rolePermissionUsage.isPermissionAssigned(5L)).thenReturn(true);
 
         BusinessException error = assertThrows(BusinessException.class, () -> service.delete(5));
 
         assertEquals(BusinessException.Kind.CONFLICT, error.kind());
         verify(permissionMapper, never()).deleteById(anyLong());
-        verifyNoInteractions(catalog);
+        verify(rolePermissionUsage).isPermissionAssigned(5L);
     }
 
     @Test
-    void deleteRefreshesThePermissionCache() {
+    void deleteRemovesAnUnusedPermission() {
         when(permissionMapper.deleteById(5L)).thenReturn(1);
 
         assertEquals(1, service.delete(5).getData().deletedCount());
-        verify(catalog).refreshAfterCommit();
     }
 
     @Test
-    void disablingAPermissionRefreshesTheCacheButRenamingDoesNot() {
+    void permissionCanBeDisabledOrRenamed() {
         when(permissionMapper.updateById(any(PermissionPO.class))).thenReturn(1);
 
         service.update(5, new PermissionUpdateDTO("用户-查询", null, 1));
-        verify(catalog, never()).refreshAfterCommit();
 
         service.update(5, new PermissionUpdateDTO("用户-查询", null, 0));
-        verify(catalog).refreshAfterCommit();
     }
 
     @Test
@@ -84,7 +79,7 @@ class PermissionServiceImplTest {
 
     @Test
     void batchDeleteRefusesEverythingWhenAnyPermissionIsAssigned() {
-        when(rolePermissionMapper.countByPermissionIds(List.of(5L, 6L))).thenReturn(1L);
+        when(rolePermissionUsage.areAnyPermissionsAssigned(List.of(5L, 6L))).thenReturn(true);
 
         assertEquals(BusinessException.Kind.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.deleteBatch(List.of(5L, 6L, 5L))).kind());
@@ -92,11 +87,10 @@ class PermissionServiceImplTest {
     }
 
     @Test
-    void batchDeleteRefreshesTheCache() {
+    void batchDeleteRemovesUnusedPermissions() {
         when(permissionMapper.delete(any())).thenReturn(2);
 
         assertEquals(2, service.deleteBatch(List.of(5L, 6L)).getData().deletedCount());
-        verify(catalog).refreshAfterCommit();
     }
 
     @Test

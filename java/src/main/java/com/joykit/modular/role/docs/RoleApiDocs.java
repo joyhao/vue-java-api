@@ -35,5 +35,5 @@ public final class RoleApiDocs {
 
     public static final String ASSIGN_SUMMARY = "为角色分配功能权限";
     public static final String ASSIGN_DESCRIPTION =
-        "用传入的完整功能 ID 列表替换角色现有的权限，传空列表表示清空；包含不存在的功能返回 HTTP 409。提交成功后权限缓存立即刷新，无需用户重新登录。";
+        "用传入的完整功能 ID 列表替换角色现有的权限，传空列表表示清空；包含不存在的功能返回 HTTP 409。提交成功后权限立即生效，无需用户重新登录。";
 }

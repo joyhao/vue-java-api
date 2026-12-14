@@ -8,7 +8,7 @@ import com.joykit.modular.auth.constants.AnonymousPaths;
 import com.joykit.modular.auth.constants.AuthenticatedPaths;
 import com.joykit.modular.auth.controller.AuthController;
 import com.joykit.modular.auth.service.AuthService;
-import com.joykit.modular.auth.service.PermissionCatalog;
+import com.joykit.modular.authorization.service.AuthorizationService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -35,7 +35,7 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     private final ObjectMapper objectMapper;
     private final AuthService auth;
-    private final PermissionCatalog permissions;
+    private final AuthorizationService permissions;
 
     /**
      * 取出当前登录用户；没有经过本拦截器的请求返回 null
@@ -85,7 +85,7 @@ public class AuthInterceptor implements HandlerInterceptor {
             log.error("接口没有声明所需权限，已拒绝访问：{} {}", method, path);
             return reject(response, 403, "接口未开放");
         }
-        if (!permissions.grantedAny(identity, required)) {
+        if (!permissions.grantedAny(identity.roles(), required)) {
             log.warn("用户 {} 缺少权限 {}，拒绝访问 {} {}", identity.account(), String.join("|", required), method, path);
             return reject(response, 403, "无权执行此操作");
         }

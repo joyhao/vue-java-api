@@ -9,7 +9,7 @@ import com.joykit.modular.auth.dto.RegisterDTO;
 import com.joykit.modular.auth.interceptor.AuthInterceptor;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.LoginRateLimiter;
-import com.joykit.modular.auth.service.PermissionCatalog;
+import com.joykit.modular.authorization.service.AuthorizationService;
 import com.joykit.modular.auth.vo.CurrentUserVO;
 import com.joykit.modular.auth.vo.LoginVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -18,6 +18,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -34,7 +35,10 @@ import java.time.Instant;
 public class AuthController {
     private final AuthService auth;
     private final LoginRateLimiter rateLimiter;
-    private final PermissionCatalog permissions;
+    private final AuthorizationService permissions;
+
+    @Value("${app.auth.refresh-cookie-secure:true}")
+    private boolean refreshCookieSecure;
 
     @Operation(summary = "注册账号")
     @PostMapping("/register")
@@ -97,14 +101,14 @@ public class AuthController {
             if (login.refreshToken() != null) {
                 // cookie 的有效期跟着刷新令牌的剩余寿命走，令牌到期 cookie 同时失效
                 long maxAge = Math.max(0, Duration.between(Instant.now(), login.refreshTokenExpiresAt()).getSeconds());
-                String cookie = refreshCookieHeader(login.refreshToken(), maxAge, request);
+                String cookie = refreshCookieHeader(login.refreshToken(), maxAge);
                 response.addHeader(HttpHeaders.SET_COOKIE, cookie);
             }
         }
         // WEB 端刷新令牌走 HttpOnly Cookie，不放进响应体；APP 端放响应体
         String refreshToken = web ? null : login.refreshToken();
         LoginVO vo = new LoginVO(
-                CurrentUserVO.of(login.user(), permissions.permissionsOf(login.user())),
+                CurrentUserVO.of(login.user(), permissions.permissionsOf(login.user().roles())),
                 login.accessToken(),
                 login.accessTokenExpiresAt(),
                 refreshToken,
@@ -123,14 +127,14 @@ public class AuthController {
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             return Result.fail(401, "登录已过期或已在其他设备登录", null);
         }
-        return Result.success(CurrentUserVO.of(user, permissions.permissionsOf(user)));
+        return Result.success(CurrentUserVO.of(user, permissions.permissionsOf(user.roles())));
     }
 
     @Operation(summary = "退出登录")
     @PostMapping("/logout")
     public Result<Boolean> logout(HttpServletRequest request, HttpServletResponse response) {
         auth.logout(token(request));
-        response.addHeader(HttpHeaders.SET_COOKIE, refreshCookieHeader("", 0, request));
+        response.addHeader(HttpHeaders.SET_COOKIE, refreshCookieHeader("", 0));
         return Result.success(true);
     }
 
@@ -155,8 +159,8 @@ public class AuthController {
         return null;
     }
 
-    private static String refreshCookieHeader(String token, long maxAge, HttpServletRequest request) {
-        return ResponseCookie.from("joykit_refresh", token).httpOnly(true).secure(request.isSecure())
+    private String refreshCookieHeader(String token, long maxAge) {
+        return ResponseCookie.from("joykit_refresh", token).httpOnly(true).secure(refreshCookieSecure)
                 .sameSite("Strict").path(ApiConstants.AUTH_PATH).maxAge(maxAge).build().toString();
     }
 }

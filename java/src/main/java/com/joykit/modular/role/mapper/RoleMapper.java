@@ -11,7 +11,7 @@ import org.apache.ibatis.annotations.Select;
 public interface RoleMapper extends BaseMapper<RolePO> {
 
     /**
-     * 角色 → 功能权限的全量映射，只含启用中的角色和启用中的功能，供权限缓存整表加载。
+     * 角色 → 功能权限的全量映射，只含启用中的角色和启用中的功能，供授权策略读取。
      * role_permission 是很小的表，一条 SQL 全部取回，按角色编码分组后就是每个角色的权限集合。
      * role_permission 的主键以 role_id 开头、permission_id 上有索引，两个连接都走索引。
      */
@@ -22,4 +22,7 @@ public interface RoleMapper extends BaseMapper<RolePO> {
             JOIN public.permission p ON p.id = rp.permission_id AND p.status = 1
             """)
     List<RolePermissionCodePO> selectRolePermissionCodes();
+
+    @Select("SELECT EXISTS (SELECT 1 FROM public.role WHERE code = #{roleCode} AND status = 1)")
+    boolean isEnabledRole(@org.apache.ibatis.annotations.Param("roleCode") String roleCode);
 }

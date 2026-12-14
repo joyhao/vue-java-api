@@ -25,7 +25,7 @@ public interface AuthService {
             String account,
             String name,
             String clientType,
-            /** 启用中的角色编码，签发时写进访问令牌；鉴权时按角色查权限缓存 */
+            /** 启用中的角色编码，签发时写进访问令牌；授权时按角色读取共享权限数据 */
             Set<String> roles) {
         /**
          * 不带角色的简化构造器（用于没有角色信息的场景，例如单元测试）
@@ -68,8 +68,8 @@ public interface AuthService {
     /**
      * 校验访问令牌（access token）并取出令牌对应的用户身份，供 /auth/me 等需要登录态的接口使用。
      *
-     * <p>校验内容：JWT 签名、issuer/audience、token_type、过期时间、签发时间；
-     * 还会检查 Redis 会话是否仍然有效（除非处于 Redis 降级窗口），以及本机登出名单。
+     * <p>校验内容：JWT 签名、issuer/audience、token_type、过期时间和签发时间，
+     * 并检查共享 Redis 中的会话状态。Redis 不可用时认证失败并由异常处理器返回服务不可用。
      *
      * @param token 前端在 Authorization: Bearer 头里携带的访问令牌
      * @return 校验通过返回用户身份（id/account/name/clientType）；令牌无效、已过期、
@@ -85,7 +85,7 @@ public interface AuthService {
     /**
      * 吊销某个用户在所有客户端上的会话：用户被停用或删除时由用户模块调用。
      *
-     * <p>authenticate 校验访问令牌时不读数据库，不会自己发现用户已经停用或被删除；
+     * <p>authenticate 校验访问令牌时不读用户表，不会自己发现用户已经停用或被删除；
      * 不主动吊销的话，对方手里的访问令牌最长还能用到过期（30 分钟）。
      * Redis 不可用时抛 DataAccessException，调用方应让本次操作失败，不要跳过吊销继续改数据库。
      */

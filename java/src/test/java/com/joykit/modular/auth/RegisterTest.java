@@ -31,7 +31,7 @@ class RegisterTest {
     void setup() {
         service = mock(AuthService.class);
         limiter = mock(LoginRateLimiter.class);
-        mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, limiter, mock(com.joykit.modular.auth.service.PermissionCatalog.class)))
+        mvc = MockMvcBuilders.standaloneSetup(new AuthController(service, limiter, mock(com.joykit.modular.authorization.service.PermissionCatalog.class)))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
 

@@ -1,0 +1,25 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/joykit
+    username: postgres
+    password: change-me
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password: change-me
+
+app:
+  datasource:
+    postgres:
+      url: jdbc:postgresql://localhost:5432/joykit
+  auth:
+    jwt-secret: ${JWT_SECRET}
+    refresh-cookie-secure: false
+  video:
+    root: D:/media/videos
+    thumbnail-directory: ./data/thumbnails
+    ffprobe-executable: ffprobe
+    ffmpeg-executable: ffmpeg
+    # URL prefix of the service that exposes files under app.video.root.
+    public-base-url: http://localhost:9007/videos/

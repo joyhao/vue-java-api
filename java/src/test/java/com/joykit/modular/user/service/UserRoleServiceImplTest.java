@@ -13,10 +13,9 @@ import static org.mockito.Mockito.when;
 import com.joykit.common.constants.AuthConstants;
 import com.joykit.common.exception.BusinessException;
 import com.joykit.modular.auth.service.AuthService;
-import com.joykit.modular.auth.service.PermissionCatalog;
-import com.joykit.modular.role.mapper.RoleMapper;
-import com.joykit.modular.role.mapping.RoleMapping;
-import com.joykit.modular.role.po.RolePO;
+import com.joykit.modular.authorization.service.AuthorizationService;
+import com.joykit.modular.role.service.RoleDirectory;
+import com.joykit.modular.role.vo.RoleVO;
 import com.joykit.modular.user.mapper.UserMapper;
 import com.joykit.modular.user.mapper.UserRoleMapper;
 import com.joykit.modular.user.po.UserPO;
@@ -33,26 +32,26 @@ class UserRoleServiceImplTest {
             1, "root", "Root", "WEB", Set.of(AuthConstants.SUPER_ADMIN_ROLE));
 
     private final UserMapper userMapper = mock(UserMapper.class);
-    private final RoleMapper roleMapper = mock(RoleMapper.class);
     private final UserRoleMapper userRoleMapper = mock(UserRoleMapper.class);
     private final AuthService auth = mock(AuthService.class);
-    private final PermissionCatalog catalog = mock(PermissionCatalog.class);
+    private final AuthorizationService authorization = mock(AuthorizationService.class);
+    private final RoleDirectory roleDirectory = mock(RoleDirectory.class);
     private final UserRoleServiceImpl service = new UserRoleServiceImpl(
-            userMapper, roleMapper, userRoleMapper, new RoleMapping(), auth, catalog);
+            userMapper, userRoleMapper, auth, authorization, roleDirectory);
 
     @BeforeEach
     void stubs() {
         UserPO user = new UserPO();
         user.setId(7L);
         when(userMapper.selectById(7L)).thenReturn(user);
-        when(catalog.isSuperAdmin(ROOT)).thenReturn(true);
+        when(authorization.isSuperAdmin(ROOT.roles())).thenReturn(true);
     }
 
     @Test
     void assignWritesOnlyTheDifferenceAndEndsTheUsersSessions() {
         // 角色写在访问令牌里，旧令牌不会自己更新，所以有变化必须吊销会话
         when(userRoleMapper.selectRoleIds(7L)).thenReturn(List.of(5L));
-        when(roleMapper.selectList(any())).thenReturn(List.of(role(6L, "editor")));
+        when(roleDirectory.findByIds(List.of(6L))).thenReturn(List.of(role(6L, "editor")));
 
         service.assign(7, List.of(6L), ADMIN);
 
@@ -64,7 +63,7 @@ class UserRoleServiceImplTest {
     @Test
     void submittingTheCurrentRolesChangesNothing() {
         when(userRoleMapper.selectRoleIds(7L)).thenReturn(List.of(5L, 6L));
-        when(roleMapper.selectList(any())).thenReturn(List.of(role(5L, "a"), role(6L, "b")));
+        when(roleDirectory.findByIds(List.of(5L, 6L))).thenReturn(List.of(role(5L, "a"), role(6L, "b")));
 
         service.assign(7, List.of(6L, 5L), ADMIN);
 
@@ -88,7 +87,7 @@ class UserRoleServiceImplTest {
     @Test
     void onlySuperAdminCanHandOutTheSuperAdminRole() {
         // 否则任何有 user:assign 权限的人都能把这个角色分配给自己
-        when(roleMapper.selectList(any())).thenReturn(List.of(role(1000L, AuthConstants.SUPER_ADMIN_ROLE)));
+        when(roleDirectory.findByIds(List.of(1000L))).thenReturn(List.of(role(1000L, AuthConstants.SUPER_ADMIN_ROLE)));
 
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.assign(7, List.of(1000L), ADMIN));
@@ -99,7 +98,7 @@ class UserRoleServiceImplTest {
 
     @Test
     void superAdminCanHandOutTheSuperAdminRole() {
-        when(roleMapper.selectList(any())).thenReturn(List.of(role(1000L, AuthConstants.SUPER_ADMIN_ROLE)));
+        when(roleDirectory.findByIds(List.of(1000L))).thenReturn(List.of(role(1000L, AuthConstants.SUPER_ADMIN_ROLE)));
         when(userRoleMapper.selectRoleIds(7L)).thenReturn(List.of());
 
         service.assign(7, List.of(1000L), ROOT);
@@ -109,7 +108,7 @@ class UserRoleServiceImplTest {
 
     @Test
     void unknownRolesAreRejectedBeforeWriting() {
-        when(roleMapper.selectList(any())).thenReturn(List.of());
+        when(roleDirectory.findByIds(List.of(5L))).thenReturn(List.of());
 
         assertEquals(BusinessException.Kind.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.assign(7, List.of(5L), ADMIN)).kind());
@@ -124,18 +123,18 @@ class UserRoleServiceImplTest {
                 () -> service.assign(7, LongStream.rangeClosed(1, 51).boxed().toList(), ADMIN)).kind());
         assertEquals(BusinessException.Kind.VALIDATION, assertThrows(BusinessException.class,
                 () -> service.assign(7, List.of(-1L), ADMIN)).kind());
-        verifyNoInteractions(userRoleMapper, roleMapper);
+        verifyNoInteractions(userRoleMapper, roleDirectory);
     }
 
     @Test
     void missingUserIsReportedAsNotFound() {
         assertEquals(BusinessException.Kind.NOT_FOUND, assertThrows(BusinessException.class,
                 () -> service.assign(8, List.of(5L), ADMIN)).kind());
-        verifyNoInteractions(userRoleMapper, roleMapper);
+        verifyNoInteractions(userRoleMapper, roleDirectory);
     }
 
-    private static RolePO role(long id, String code) {
-        RolePO role = new RolePO();
+    private static RoleVO role(long id, String code) {
+        RoleVO role = new RoleVO();
         role.setId(id);
         role.setCode(code);
         role.setName(code);

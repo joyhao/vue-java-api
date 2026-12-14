@@ -14,7 +14,7 @@ public class RolePO {
     /** 主键，应用生成雪花 ID；数据库不自增 */
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
-    /** 角色编码，全局唯一，创建后不可修改（访问令牌和权限缓存都用它定位角色） */
+    /** 角色编码，全局唯一，创建后不可修改（访问令牌和授权策略都用它定位角色） */
     private String code;
     private String name;
     /** 描述允许清空，所以更新时为 null 也要写入 */
