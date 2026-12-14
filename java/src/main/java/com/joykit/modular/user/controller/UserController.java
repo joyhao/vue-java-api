@@ -53,8 +53,10 @@ public class UserController {
     @Operation(summary = UserApiDocs.GET_SUMMARY, description = UserApiDocs.GET_DESCRIPTION)
     @GetMapping("/{id}")
     @RequirePermission(Permissions.USER_LIST)
-    public Result<UserVO> get(@Parameter(description = "用户 ID，必须为正整数", example = "1")
-                              @PathVariable long id) {
+    public Result<UserVO> get(
+             @Parameter(description = "用户 ID，必须为正整数", example = "1")
+             @PathVariable long id) {
+
         return userService.findById(id);
     }
 
@@ -62,6 +64,7 @@ public class UserController {
     @PostMapping
     @RequirePermission(Permissions.USER_CREATE)
     public Result<UserVO> create(@Valid @RequestBody UserCreateDTO input) {
+
         return userService.create(input);
     }
 

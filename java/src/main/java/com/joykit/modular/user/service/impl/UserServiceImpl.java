@@ -108,7 +108,7 @@ public class UserServiceImpl implements UserService {
             }
 
             records = page.getRecords();
-            if (withCount){
+            if (withCount) {
                 // 已跳过的行数 + 当前页行数；当前页满时额外 +1，提示前端可能还有下一页
                 total = offset + records.size() + (records.size() == pageSize ? 1 : 0);
             }
@@ -156,8 +156,12 @@ public class UserServiceImpl implements UserService {
     public Result<UserVO> create(UserCreateDTO dto) {
         requirePhoneAvailable(dto.getPhone(), null);
         String accountKey = UserAccountMapper.key(dto.getAccount());
+
         // 先查一次给出明确的原因；并发时两个请求都可能查到“不存在”，由映射表主键兜底（见 write）
-        if (userAccountMapper.selectById(accountKey) != null) throw accountTaken();
+        if (userAccountMapper.selectById(accountKey) != null) {
+            throw new BusinessException(BusinessException.Kind.CONFLICT, "账号已存在");
+        }
+
         UserPO po = userMapping.createToPo(dto);
         po.setPasswordHash(PasswordHasher.hash(dto.getPassword()));
         Instant now = Instant.now();
@@ -238,8 +242,11 @@ public class UserServiceImpl implements UserService {
      */
     private void requirePhoneAvailable(String phone, Long excludeId) {
         if (!StringUtils.hasText(phone)) return;
-        var query = new LambdaQueryWrapper<UserPO>().eq(UserPO::getPhone, phone);
-        if (excludeId != null) query.ne(UserPO::getId, excludeId);
+        var query = new LambdaQueryWrapper<UserPO>();
+        query.eq(UserPO::getPhone, phone);
+        if (excludeId != null) {
+            query.ne(UserPO::getId, excludeId);
+        }
         Long count = userMapper.selectCount(query);
         if (count != null && count > 0) {
             throw new BusinessException(BusinessException.Kind.CONFLICT, "联系电话已被其他用户使用");

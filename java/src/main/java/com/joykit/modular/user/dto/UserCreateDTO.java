@@ -1,5 +1,6 @@
 package com.joykit.modular.user.dto;
 
+import com.joykit.common.annotation.Trim;
 import com.joykit.common.constants.AuthConstants;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
@@ -20,6 +21,7 @@ public class UserCreateDTO extends UserSaveDTO {
     @NotBlank(message = "请输入登录账号")
     @Pattern(regexp = AuthConstants.ACCOUNT_PATTERN, message = AuthConstants.ACCOUNT_MESSAGE)
     @Schema(description = "登录账号，忽略首尾空格和大小写后全局唯一；创建后不可修改", example = "zhangsan")
+    @Trim
     private String account;
 
     @NotBlank(message = "请输入初始密码")
