@@ -40,12 +40,25 @@ public class PermissionServiceImpl implements PermissionService {
         var query = new LambdaQueryWrapper<PermissionPO>();
         if (StringUtils.hasText(dto.getKeyword())) {
             String pattern = Utils.contains(dto.getKeyword());
-            query.and(match -> match.apply("code ILIKE {0} ESCAPE '!'", pattern)
-                    .or().apply("name ILIKE {0} ESCAPE '!'", pattern));
+            query.and(match -> {
+                match.apply("code ILIKE {0} ESCAPE '!'", pattern);
+                match.or();
+                match.apply("name ILIKE {0} ESCAPE '!'", pattern);
+            });
         }
-        if (dto.getStatus() != null) query.eq(PermissionPO::getStatus, dto.getStatus());
+        if (dto.getStatus() != null) {
+            query.eq(PermissionPO::getStatus, dto.getStatus());
+        }
         query.orderByDesc(PermissionPO::getId);
 
+        // keyword 和 status 都有值时，MyBatis-Plus 在这里生成等价 SQL：
+        // 总数：SELECT COUNT(*) FROM permission
+        //       WHERE (code ILIKE ? ESCAPE '!' OR name ILIKE ? ESCAPE '!') AND status = ?
+        // 分页：SELECT id, code, name, description, status, created_at, updated_at
+        //       FROM permission
+        //       WHERE (code ILIKE ? ESCAPE '!' OR name ILIKE ? ESCAPE '!') AND status = ?
+        //       ORDER BY id DESC LIMIT ? OFFSET ?
+        // 参数：pattern、pattern、status、pageSize、(pageIndex - 1) * pageSize
         Page<PermissionPO> page = permissionMapper.selectPage(
                 new Page<>(dto.getPageIndex(), dto.getPageSize(), withCount), query);
         return Result.success(new PageResult<>(withCount ? page.getTotal() : null,

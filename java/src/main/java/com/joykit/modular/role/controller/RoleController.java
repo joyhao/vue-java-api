@@ -43,6 +43,7 @@ public class RoleController {
     @PostMapping("/page")
     @RequirePermission(Permissions.ROLE_LIST)
     public Result<PageResult<RoleVO>> page(@Valid @RequestBody RoleQueryDTO dto) {
+
         return roleService.findPage(dto);
     }
 
