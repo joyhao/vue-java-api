@@ -41,8 +41,9 @@ public class AuthInterceptor implements HandlerInterceptor {
      * 取出当前登录用户；没有经过本拦截器的请求返回 null
      */
     public static AuthService.Identity identity(HttpServletRequest request) {
-        return (AuthService.Identity) request.getAttribute(IDENTITY_ATTRIBUTE);
-
+        Object attribute = request.getAttribute(IDENTITY_ATTRIBUTE);
+        AuthService.Identity identity = (AuthService.Identity) attribute;
+        return identity;
     }
 
     /**

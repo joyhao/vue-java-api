@@ -21,7 +21,9 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+
 import java.util.List;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +33,8 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import static com.joykit.modular.auth.interceptor.AuthInterceptor.identity;
 
 @Tag(name = "角色管理", description = "角色的维护与功能权限分配")
 @RestController
@@ -59,7 +63,7 @@ public class RoleController {
     @GetMapping("/{id}")
     @RequirePermission(Permissions.ROLE_LIST)
     public Result<RoleVO> get(@Parameter(description = "角色 ID，必须为正整数", example = "1")
-                             @PathVariable long id) {
+                              @PathVariable long id) {
         return roleService.findById(id);
     }
 
@@ -67,6 +71,7 @@ public class RoleController {
     @PostMapping
     @RequirePermission(Permissions.ROLE_CREATE)
     public Result<RoleVO> create(@Valid @RequestBody RoleCreateDTO input) {
+
         return roleService.create(input);
     }
 
@@ -77,7 +82,8 @@ public class RoleController {
             @Parameter(description = "角色 ID，必须为正整数", example = "1") @PathVariable long id,
             @Valid @RequestBody RoleUpdateDTO input,
             HttpServletRequest request) {
-        return roleService.update(id, input, AuthInterceptor.identity(request));
+        var identity = AuthInterceptor.identity(request);
+        return roleService.update(id, input, identity);
     }
 
     @Operation(summary = RoleApiDocs.DELETE_SUMMARY, description = RoleApiDocs.DELETE_DESCRIPTION)
@@ -86,14 +92,14 @@ public class RoleController {
     public Result<DeleteCountVO> delete(@Parameter(description = "角色 ID，必须为正整数", example = "1")
                                         @PathVariable long id,
                                         HttpServletRequest request) {
-        return roleService.delete(id, AuthInterceptor.identity(request));
+        return roleService.delete(id, identity(request));
     }
 
     @Operation(summary = RoleApiDocs.BATCH_DELETE_SUMMARY, description = RoleApiDocs.BATCH_DELETE_DESCRIPTION)
     @PostMapping("/batch-delete")
     @RequirePermission(Permissions.ROLE_DELETE)
     public Result<DeleteCountVO> deleteBatch(@Valid @RequestBody RoleIdsDTO input, HttpServletRequest request) {
-        return roleService.deleteBatch(input.ids(), AuthInterceptor.identity(request));
+        return roleService.deleteBatch(input.ids(), identity(request));
     }
 
     @Operation(summary = RoleApiDocs.PERMISSIONS_SUMMARY, description = RoleApiDocs.PERMISSIONS_DESCRIPTION)
@@ -111,6 +117,6 @@ public class RoleController {
             @Parameter(description = "角色 ID，必须为正整数", example = "1") @PathVariable long id,
             @Valid @RequestBody RolePermissionsDTO input,
             HttpServletRequest request) {
-        return roleService.assignPermissions(id, input.permissionIds(), AuthInterceptor.identity(request));
+        return roleService.assignPermissions(id, input.permissionIds(), identity(request));
     }
 }

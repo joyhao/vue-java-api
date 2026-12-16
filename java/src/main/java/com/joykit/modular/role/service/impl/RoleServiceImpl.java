@@ -88,8 +88,12 @@ public class RoleServiceImpl implements RoleService {
     @Override
     @Transactional(readOnly = true)
     public Result<List<RoleVO>> findAll() {
-        List<RolePO> roles = roleMapper.selectList(new LambdaQueryWrapper<RolePO>().orderByDesc(RolePO::getId));
-        return Result.success(roleMapping.poToVo(roles));
+        LambdaQueryWrapper<RolePO> query = new LambdaQueryWrapper<>();
+        query.orderByDesc(RolePO::getId);
+
+        List<RolePO> roles = roleMapper.selectList(query);
+        List<RoleVO> roleVOs = roleMapping.poToVo(roles);
+        return Result.success(roleVOs);
     }
 
     @Override
@@ -106,7 +110,10 @@ public class RoleServiceImpl implements RoleService {
         po.setCreatedAt(now);
         po.setUpdatedAt(now);
         DatabaseWrites.write("角色编码已存在", () -> roleMapper.insert(po));
-        return Result.success(roleMapping.poToVo(requireRole(po.getId())));
+
+        RolePO saved = requireRole(po.getId());
+        RoleVO roleVO = roleMapping.poToVo(saved);
+        return Result.success(roleVO);
     }
 
     @Override
@@ -212,14 +219,17 @@ public class RoleServiceImpl implements RoleService {
         return ids.stream().map(String::valueOf).toList();
     }
 
-    /**
-     * 超级管理员角色拥有全部权限。只靠 role:update / role:assign 就能改它的话，
-     * 有这两个权限的人可以把它分配给自己（或者把所有超级管理员一起停用），所以只允许超级管理员动它。
-     */
     private void requireMayManage(RolePO role, AuthService.Identity operator) {
-        if (isSuperAdminRole(role) && !authorization.isSuperAdmin(operator.roles())) {
-            throw new BusinessException(BusinessException.Kind.FORBIDDEN, "只有超级管理员才能修改超级管理员角色");
-        }
+        // 第一步：判断被操作的角色是不是超级管理员角色；不是的话，普通管理员也能管理，直接放行
+        boolean targetIsSuperAdminRole = isSuperAdminRole(role);
+        if (!targetIsSuperAdminRole) return;
+
+        // 第二步：被操作的是超级管理员角色，再看当前登录的人是不是超级管理员；是的话才允许继续
+        boolean operatorIsSuperAdmin = authorization.isSuperAdmin(operator.roles());
+        if (operatorIsSuperAdmin) return;
+
+        // 第三步：被操作的是超级管理员角色，但当前登录的人不是超级管理员，拒绝
+        throw new BusinessException(BusinessException.Kind.FORBIDDEN, "只有超级管理员才能修改超级管理员角色");
     }
 
     private RolePO requireRole(long id) {
