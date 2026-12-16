@@ -48,6 +48,8 @@ public class RoleServiceImpl implements RoleService {
     @Transactional(readOnly = true)
     public Result<PageResult<RoleVO>> findPage(RoleQueryDTO dto) {
         boolean withCount = !Boolean.FALSE.equals(dto.getWithCount());
+        int pageIndex = dto.getPageIndex();
+        int pageSize = dto.getPageSize();
         var query = new LambdaQueryWrapper<RolePO>();
         if (StringUtils.hasText(dto.getKeyword())) {
             String pattern = Utils.contains(dto.getKeyword());
@@ -70,8 +72,17 @@ public class RoleServiceImpl implements RoleService {
         //       WHERE (code ILIKE ? ESCAPE '!' OR name ILIKE ? ESCAPE '!') AND status = ?
         //       ORDER BY id DESC LIMIT ? OFFSET ?
         // 参数：pattern、pattern、status、pageSize、(pageIndex - 1) * pageSize
-        Page<RolePO> page = roleMapper.selectPage(new Page<>(dto.getPageIndex(), dto.getPageSize(), withCount), query);
-        return Result.success(new PageResult<>(withCount ? page.getTotal() : null, roleMapping.poToVo(page.getRecords())));
+
+
+        Page<RolePO> p = new Page<>(pageIndex,pageSize, withCount);
+        Page<RolePO> page = roleMapper.selectPage(p, query);
+
+        List<RolePO> records = page.getRecords();
+        Long total = withCount ? page.getTotal() : null;
+
+        List<RoleVO> roles = roleMapping.poToVo(records);
+        PageResult<RoleVO> result = new PageResult<>(total, roles);
+        return Result.success(result);
     }
 
     @Override
