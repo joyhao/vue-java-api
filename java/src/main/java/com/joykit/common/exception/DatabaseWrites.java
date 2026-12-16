@@ -1,5 +1,6 @@
 package com.joykit.common.exception;
 
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -16,10 +17,22 @@ public final class DatabaseWrites {
      * @param action           实际的写操作
      */
     public static <T> T write(String duplicateMessage, Supplier<T> action) {
+        return write(exception -> duplicateMessage, action);
+    }
+
+    /**
+     * @param duplicateMessageResolver 根据唯一约束异常解析返回给前端的消息
+     * @param action                   实际的写操作
+     */
+    public static <T> T write(Function<DuplicateKeyException, String> duplicateMessageResolver,
+            Supplier<T> action) {
         try {
             return action.get();
         } catch (DuplicateKeyException exception) {
-            throw new BusinessException(BusinessException.Kind.CONFLICT, duplicateMessage);
+            throw new BusinessException(
+                    BusinessException.Kind.CONFLICT,
+                    duplicateMessageResolver.apply(exception)
+            );
         } catch (DataIntegrityViolationException exception) {
             throw new BusinessException(BusinessException.Kind.CONFLICT, "数据存在约束或关联，无法完成此操作");
         }

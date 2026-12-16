@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.joykit.common.constants.UserConstants;
 import com.joykit.common.exception.BusinessException;
+import com.joykit.common.exception.DatabaseWrites;
 import com.joykit.modular.auth.mapper.UserAccountMapper;
 import com.joykit.modular.auth.service.AuthService;
 import com.joykit.modular.auth.service.PasswordHasher;
@@ -25,11 +26,9 @@ import com.joykit.modular.user.vo.UserVO;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -169,8 +168,10 @@ public class UserServiceImpl implements UserService {
         po.setUpdatedAt(now);
         // 用户行和“账号 → 用户”的映射必须在同一个事务里：账号被别人抢先占用时，用户行一并回滚
         transaction.executeWithoutResult(status -> {
-            write(() -> userMapper.insert(po));
-            write(() -> userAccountMapper.occupy(po.getId(), accountKey));
+            DatabaseWrites.write(UserServiceImpl::duplicateWriteMessage,
+                    () -> userMapper.insert(po));
+            DatabaseWrites.write(UserServiceImpl::duplicateWriteMessage,
+                    () -> userAccountMapper.occupy(po.getId(), accountKey));
         });
         return Result.success(userMapping.poToVo(requireUser(po.getId())));
     }
@@ -183,7 +184,8 @@ public class UserServiceImpl implements UserService {
         UserPO po = userMapping.dtoToPo(dto);
         po.setId(id);
         po.setUpdatedAt(Instant.now());
-        int updatedRows = write(() -> userMapper.updateById(po));
+        int updatedRows = DatabaseWrites.write(UserServiceImpl::duplicateWriteMessage,
+                () -> userMapper.updateById(po));
         if (updatedRows == 0) throw notFound();
         // 停用用户后吊销其会话（删除同理，见下面的 delete / deleteBatch / deleteAll）。
         // 访问令牌的校验不读数据库，不会自己发现用户已经停用或被删除，
@@ -197,7 +199,8 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public Result<UserDeleteVO> delete(long id) {
         validateId(id);
-        int count = write(() -> userMapper.deleteById(id));
+        int count = DatabaseWrites.write(UserServiceImpl::duplicateWriteMessage,
+                () -> userMapper.deleteById(id));
         if (count == 0) throw notFound();
         auth.revokeSessions(id);
         return Result.success(new UserDeleteVO(count));
@@ -217,7 +220,8 @@ public class UserServiceImpl implements UserService {
         // 操作sql 进行删除
         var query = new LambdaQueryWrapper<UserPO>();
         query.in(UserPO::getId, distinctIds);
-        int count = write(() -> userMapper.delete(query));
+        int count = DatabaseWrites.write(UserServiceImpl::duplicateWriteMessage,
+                () -> userMapper.delete(query));
 
         // 吊销对呀id的Session
         distinctIds.forEach(id -> auth.revokeSessions(id));
@@ -279,25 +283,14 @@ public class UserServiceImpl implements UserService {
     }
 
     /**
-     * 执行数据库写入，并把已知的 Spring 数据库异常翻译成带业务语义的 BusinessException。
-     * 这里只负责异常翻译，不负责事务边界：事务由调用方的 @Transactional 或 TransactionTemplate 控制。
-     * 未识别的异常不包装，原样抛出，避免隐藏真实故障。
+     * 按约束名区分唯一约束冲突：账号由 user_account 的主键保证唯一，
+     * 用户表按 id 分区后没有其它唯一约束，所以其余的撞键都按联系电话冲突处理。
      */
-    private static <T> T write(Supplier<T> action) {
-        try {
-            // 真正执行 mapper 写入；返回值由调用方决定是否需要判断影响行数
-            return action.get();
-        } catch (DuplicateKeyException exception) {
-            // 唯一约束冲突：账号由 user_account 主键保证唯一，用户表按 id 分区后没有其它唯一约束，
-            // 所以这里按约束名区分账号冲突和联系电话冲突
-            String cause = exception.getMostSpecificCause().getMessage();
-            if (cause != null && cause.contains("user_account_pkey")) {
-                throw new BusinessException(BusinessException.Kind.CONFLICT, "账号已存在");
-            }
-            throw new BusinessException(BusinessException.Kind.CONFLICT, "联系电话已被其他用户使用");
-        } catch (DataIntegrityViolationException exception) {
-            // 其它完整性约束冲突，例如删除时仍被外键引用；给一句笼统但明确的提示
-            throw new BusinessException(BusinessException.Kind.CONFLICT, "数据存在约束或关联，无法完成此操作");
+    private static String duplicateWriteMessage(DuplicateKeyException exception) {
+        String cause = exception.getMostSpecificCause().getMessage();
+        if (cause != null && cause.contains("user_account_pkey")) {
+            return "账号已存在";
         }
+        return "联系电话已被其他用户使用";
     }
 }
