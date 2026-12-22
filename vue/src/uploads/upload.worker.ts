@@ -9,11 +9,35 @@ let hashes: string[] = []
 let generation = 0
 let concurrency = 3
 const requests = new Set<XMLHttpRequest>()
+let nextSlotId = 0
+const slots = new Set<number>()
+const slotWaiters = new Map<number, { resolve: () => void; reject: (error: Error) => void }>()
+const PROGRESS_INTERVAL = 250
 
 function stop() {
   generation++
   for (const request of requests) request.abort()
   requests.clear()
+  for (const id of slots) {
+    slotWaiters.get(id)?.reject(new Error('上传已暂停'))
+    scope.postMessage({ type: 'slot-release', requestId: id })
+  }
+  slots.clear()
+  slotWaiters.clear()
+}
+
+function acquireSlot() {
+  const id = ++nextSlotId
+  slots.add(id)
+  const granted = new Promise<void>((resolve, reject) => {
+    slotWaiters.set(id, { resolve, reject })
+    scope.postMessage({ type: 'slot-request', requestId: id })
+  })
+  return { id, granted }
+}
+function releaseSlot(id: number) {
+  slotWaiters.delete(id)
+  if (slots.delete(id)) scope.postMessage({ type: 'slot-release', requestId: id })
 }
 
 function hex(bytes: Uint8Array) {
@@ -26,13 +50,18 @@ async function hashFile(selected: File) {
   hashes = []
   const count = Math.ceil(selected.size / CHUNK_SIZE)
   const combined = new Uint8Array(count * 32)
+  let lastReport = 0
   for (let index = 0; index < count; index++) {
     const end = Math.min(selected.size, (index + 1) * CHUNK_SIZE)
     const bytes = await selected.slice(index * CHUNK_SIZE, end).arrayBuffer()
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
     combined.set(digest, index * 32)
     hashes.push(hex(digest))
-    scope.postMessage({ type: 'hash-progress', loaded: end })
+    const now = performance.now()
+    if (now - lastReport >= PROGRESS_INTERVAL || end === selected.size) {
+      scope.postMessage({ type: 'hash-progress', loaded: end })
+      lastReport = now
+    }
   }
   scope.postMessage({ type: 'hashed', fingerprint: hex(new Uint8Array(await crypto.subtle.digest('SHA-256', combined))) })
 }
@@ -80,12 +109,21 @@ function start(command: Extract<WorkerCommand, { type: 'start' }>) {
   const progress = new Map<number, number>()
   let active = 0
   let failed = false
-  const report = () => scope.postMessage({
-    type: 'progress', loaded: Math.min(selected.size, acknowledged + [...progress.values()].reduce((a, b) => a + b, 0)),
-  })
+  let lastReport = 0
+  const report = (force = false) => {
+    const now = performance.now()
+    if (!force && now - lastReport < PROGRESS_INTERVAL) return
+    lastReport = now
+    scope.postMessage({
+      type: 'progress', loaded: Math.min(selected.size, acknowledged + [...progress.values()].reduce((a, b) => a + b, 0)),
+    })
+  }
   async function upload(index: number) {
     for (let attempt = 0; ; attempt++) {
+      const slot = acquireSlot()
       try {
+        await slot.granted
+        if (generation !== run) throw { status: 0, message: '上传已暂停' }
         await sendPart(command, index, selected!, (loaded) => {
           if (generation !== run) return
           progress.set(index, loaded)
@@ -93,13 +131,14 @@ function start(command: Extract<WorkerCommand, { type: 'start' }>) {
         })
         return
       } catch (error) {
+        releaseSlot(slot.id)
         const status = (error as { status?: number }).status ?? 0
         if (generation !== run || attempt >= 3 || (status !== 0 && status !== 408 && status !== 429 && status < 500)) throw error
         progress.delete(index)
         report()
         await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt))
         if (generation !== run) throw error
-      }
+      } finally { releaseSlot(slot.id) }
     }
   }
   function pump() {
@@ -123,10 +162,14 @@ function start(command: Extract<WorkerCommand, { type: 'start' }>) {
         pump()
       })
     }
-    if (!active && !pending.length) scope.postMessage({ type: 'done' })
+    if (!active && !pending.length) {
+      resumePump = null
+      report(true)
+      scope.postMessage({ type: 'done' })
+    }
   }
   resumePump = pump
-  report()
+  report(true)
   pump()
 }
 
@@ -134,7 +177,11 @@ let resumePump: (() => void) | null = null
 scope.onmessage = (event) => {
   try {
     const command = event.data
-    if (command.type === 'hash') {
+    if (command.type === 'slot-granted') {
+      const waiter = slotWaiters.get(command.requestId)
+      if (waiter) { slotWaiters.delete(command.requestId); waiter.resolve() }
+      else scope.postMessage({ type: 'slot-release', requestId: command.requestId })
+    } else if (command.type === 'hash') {
       void hashFile(command.file).catch((error: Error) => scope.postMessage({ type: 'error', status: 0, message: error.message }))
     } else if (command.type === 'start') start(command)
     else if (command.type === 'pause') { stop(); resumePump = null }

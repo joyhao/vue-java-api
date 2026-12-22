@@ -1,7 +1,22 @@
 import request from './request'
 import type { UploadSession } from '@/uploads/types'
 
+export interface CleanupFailure {
+  id: string
+  name: string
+  attempts: number
+  error: string
+  nextRetryAt: string | null
+  canRetry: boolean
+}
+
 export const uploadApi = {
+  async cleanupFailures() {
+    return (await request.get<{ data: CleanupFailure[] }>('/uploads/cleanup-failures')).data.data
+  },
+  async retryCleanup(id: string) {
+    await request.post('/uploads/' + id + '/retry-cleanup')
+  },
   async list(page: number) {
     return (await request.get<{ data: UploadSession[] }>('/uploads', { params: { page } })).data.data
   },

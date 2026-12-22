@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { uploadManager as manager, type UploadJob } from '@/uploads/manager'
-import type { UploadSession } from '@/uploads/types'
+import { UPLOAD_LOGIN_REQUIRED, type UploadSession } from '@/uploads/types'
+import { hasInteractiveLogin } from '@/api/auth-state'
+import { uploadApi, type CleanupFailure } from '@/api/uploads'
 
 const router = useRouter()
 const picker = ref<HTMLInputElement>()
@@ -12,11 +14,53 @@ const dialog = ref<HTMLDialogElement>()
 const resumeTarget = ref<UploadSession | null>(null)
 const removal = ref<{ key?: string; session?: UploadSession; name: string } | null>(null)
 const busy = ref(false)
+const cleanupFailures = ref<CleanupFailure[]>([])
+const retryingCleanup = ref<string | null>(null)
+let cleanupPoll: ReturnType<typeof setInterval> | undefined
+let checkingCleanup = false
 const dragging = ref(false)
 let dragDepth = 0
 const jobs = manager.jobs
-const records = manager.visibleSessions
+const records = manager.sessions
+const listBody = ref<HTMLElement>()
+const tab = ref<'records' | 'cleanup'>('records')
+const currentPage = ref(1)
+const pageSize = ref(4)
+const loadingPage = ref(false)
+let layoutObserver: ResizeObserver | undefined
+const rowHeight = ref(68)
+const recordJobs = computed(() => new Map(jobs.value.filter((job) => job.session).map((job) => [job.session!.id, job])))
+const fullyUploaded = computed(() => new Set(records.value.filter((record) =>
+  record.status === 'UPLOADING' && record.chunkCount > 0 &&
+  record.uploadedParts.length === record.chunkCount &&
+  new Set(record.uploadedParts.filter((index) => index >= 0 && index < record.chunkCount)).size === record.chunkCount,
+).map((record) => record.id)))
+const savedProgress = computed(() => {
+  const progress = new Map<string, number>()
+  for (const record of records.value) {
+    if (record.status === 'COMPLETED') { progress.set(record.id, 100); continue }
+    if (!record.size) { progress.set(record.id, 0); continue }
+    let bytes = 0
+    for (const index of new Set(record.uploadedParts)) {
+      if (index >= 0 && index < record.chunkCount) bytes += Math.min(record.chunkSize, record.size - index * record.chunkSize)
+    }
+    progress.set(record.id, Math.min(100, Math.floor(bytes / record.size * 100)))
+  }
+  return progress
+})
+type FileRow = { kind: 'job'; job: UploadJob } | { kind: 'record'; record: UploadSession }
+const fileRows = computed<FileRow[]>(() => [
+  ...jobs.value.map((job): FileRow => ({ kind: 'job', job })),
+  ...records.value.filter((record) => !recordJobs.value.has(record.id)).map((record): FileRow => ({ kind: 'record', record })),
+])
+const items = computed(() => tab.value === 'records' ? fileRows.value : cleanupFailures.value)
+const pageCount = computed(() => Math.max(1, Math.ceil(items.value.length / pageSize.value)))
+const pageStart = computed(() => (currentPage.value - 1) * pageSize.value)
+const pageRows = computed(() => fileRows.value.slice(pageStart.value, pageStart.value + pageSize.value))
+const pageFailures = computed(() => cleanupFailures.value.slice(pageStart.value, pageStart.value + pageSize.value))
+const canNext = computed(() => currentPage.value < pageCount.value || (tab.value === 'records' && manager.hasMore.value))
 const concurrency = manager.fileConcurrency
+const partConcurrency = manager.partConcurrency
 const activeCount = computed(() => jobs.value.filter((job) => ['hashing', 'uploading', 'completing'].includes(job.phase)).length)
 const phases = { queued: '等待上传', hashing: '校验文件', uploading: '上传中', paused: '已暂停', completing: '合并校验' }
 
@@ -28,6 +72,69 @@ function size(bytes: number) {
   return value.toFixed(value >= 100 ? 0 : 1) + ' ' + units[index]
 }
 function percent(job: UploadJob) { return job.size ? Math.min(100, Math.floor(job.loaded / job.size * 100)) : 0 }
+function recordPercent(record: UploadSession) {
+  if (record.status === 'COMPLETED') return 100
+  const job = recordJobs.value.get(record.id)
+  if (job?.phase === 'completing') return 100
+  if (job?.phase === 'uploading') return percent(job)
+  return savedProgress.value.get(record.id) || 0
+}
+function recordStatus(record: UploadSession) {
+  if (record.status === 'COMPLETED') return '已完成'
+  const job = recordJobs.value.get(record.id)
+  return job ? phases[job.phase] : allPartsUploaded(record) ? '待合并' : '未完成'
+}
+function allPartsUploaded(record: UploadSession) {
+  return fullyUploaded.value.has(record.id)
+}
+function resumeRecord(record: UploadSession) {
+  const job = recordJobs.value.get(record.id)
+  if (job && manager.hasFile(job.key)) manager.resume(job.key)
+  else chooseResume(record)
+}
+function measureList() {
+  rowHeight.value = window.innerHeight < 550 ? 52 : 68
+  if (listBody.value) pageSize.value = Math.max(1, Math.floor(listBody.value.clientHeight / rowHeight.value))
+}
+async function nextPage() {
+  if (!canNext.value || loadingPage.value) return
+  const target = currentPage.value + 1
+  const fillCurrentPage = tab.value === 'records' && currentPage.value * pageSize.value > fileRows.value.length
+  if (tab.value === 'records' && target * pageSize.value > fileRows.value.length && manager.hasMore.value) {
+    loadingPage.value = true
+    try { await manager.loadMore() }
+    catch (error) { ElMessage.error(errorText(error)); return }
+    finally { loadingPage.value = false }
+  }
+  if (fillCurrentPage) return
+  if (target <= pageCount.value) currentPage.value = target
+}
+function selectTab(value: 'records' | 'cleanup') {
+  tab.value = value
+  currentPage.value = 1
+}
+async function checkCleanup() {
+  if (checkingCleanup) return
+  checkingCleanup = true
+  try { cleanupFailures.value = await uploadApi.cleanupFailures() }
+  catch { /* Keep the last known status until the next poll. */ }
+  finally { checkingCleanup = false }
+}
+async function retryCleanup(id: string) {
+  if (retryingCleanup.value) return
+  retryingCleanup.value = id
+  try {
+    await uploadApi.retryCleanup(id)
+    cleanupFailures.value = cleanupFailures.value.filter((item) => item.id !== id)
+    ElMessage.success('已加入后台清理队列')
+    void checkCleanup()
+  } catch (error) { ElMessage.error(errorText(error)) }
+  finally { retryingCleanup.value = null }
+}
+function retryTime(value: string | null) {
+  return value ? new Date(value).toLocaleString() : ''
+}
+watch(pageCount, (count) => { currentPage.value = Math.min(currentPage.value, count) })
 function errorText(error: unknown) {
   const response = (error as { response?: { data?: { message?: string } } })?.response
   return response?.data?.message || (error instanceof Error ? error.message : '操作失败，请稍后重试')
@@ -36,7 +143,22 @@ async function run(action: () => Promise<unknown>) {
   try { await action() } catch (error) { ElMessage.error(errorText(error)) }
 }
 function downloadRecord(record: UploadSession) { void run(() => manager.download(record)) }
+function requireResumeLogin() {
+  if (hasInteractiveLogin()) return true
+  ElMessage.info('继续已有上传任务前请重新登录')
+  void router.push({ name: 'login', query: { redirect: router.currentRoute.value.fullPath } })
+  return false
+}
+function finishRecord(record: UploadSession) {
+  if (requireResumeLogin()) void run(() => manager.finishUploaded(record))
+}
+function continueJob(job: UploadJob) {
+  if (job.error === UPLOAD_LOGIN_REQUIRED && !requireResumeLogin()) return
+  if (manager.hasFile(job.key)) manager.resume(job.key)
+  else if (job.session) chooseResume(job.session)
+}
 function addFiles(list: FileList | File[]) {
+  selectTab('records')
   for (const file of Array.from(list)) {
     try { manager.add(file) } catch (error) { ElMessage.error(file.name + ' · ' + errorText(error)) }
   }
@@ -47,6 +169,7 @@ function selected(event: Event) {
   input.value = ''
 }
 function chooseResume(session: UploadSession) {
+  if (!requireResumeLogin()) return
   resumeTarget.value = session
   resumePicker.value?.click()
 }
@@ -90,7 +213,22 @@ async function enableNotifications() {
   const permission = await Notification.requestPermission()
   ElMessage[permission === 'granted' ? 'success' : 'info'](permission === 'granted' ? '桌面通知已开启' : '请在浏览器设置中允许通知')
 }
-onMounted(() => { void run(() => manager.refreshList()) })
+onMounted(() => {
+  window.addEventListener('resize', measureList)
+  if ('ResizeObserver' in window) {
+    layoutObserver = new ResizeObserver(measureList)
+    if (listBody.value) layoutObserver.observe(listBody.value)
+  }
+  measureList()
+  void run(() => manager.refreshList())
+  void checkCleanup()
+  cleanupPoll = setInterval(() => { void checkCleanup() }, 30000)
+})
+onUnmounted(() => {
+  clearInterval(cleanupPoll)
+  window.removeEventListener('resize', measureList)
+  layoutObserver?.disconnect()
+})
 </script>
 
 <template>
@@ -98,9 +236,6 @@ onMounted(() => { void run(() => manager.refreshList()) })
     <div class="page-inner">
       <header class="page-heading">
         <button class="back" type="button" @click="router.push('/')">← 返回首页</button>
-        <div class="eyebrow">FILE WORKSPACE</div>
-        <h1>文件上传</h1>
-        <p>集中管理文件上传、续传与下载。</p>
       </header>
 
       <section class="panel upload-panel">
@@ -124,46 +259,78 @@ onMounted(() => { void run(() => manager.refreshList()) })
               <option v-for="n in 6" :key="n" :value="n">{{ n }} 个</option>
             </select>
           </label>
-          <span class="hint">每个文件按顺序上传分片，多个文件可同时上传</span>
+          <label>每个文件分片并发
+            <select :value="partConcurrency" @change="manager.setPartConcurrency(Number(($event.target as HTMLSelectElement).value))">
+              <option v-for="n in 6" :key="n" :value="n">{{ n }} 个</option>
+            </select>
+          </label>
+          <span class="hint">每个标签页最多同时上传 3 个分片，其他接口请求优先</span>
           <button class="secondary" type="button" @click="run(enableNotifications)">开启桌面通知</button>
         </div>
       </section>
 
-      <section class="panel list-panel">
-        <div class="section-heading"><div><h2>上传队列</h2><p>正在处理 {{ activeCount }} 个文件</p></div><span class="count">{{ jobs.length }}</span></div>
-        <p v-if="!jobs.length" class="empty">暂无上传任务，选择文件后将在这里显示进度。</p>
-        <article v-for="job in jobs" :key="job.key" class="file-row">
+      <section class="panel list-panel workspace-list">
+        <nav class="list-tabs" aria-label="文件管理">
+          <button type="button" :class="{ selected: tab === 'records' }" @click="selectTab('records')">文件记录 {{ activeCount ? '· 上传中 ' + activeCount : '' }}</button>
+          <button type="button" :class="{ selected: tab === 'cleanup' }" @click="selectTab('cleanup')">清理异常 {{ cleanupFailures.length ? '· ' + cleanupFailures.length : '' }}</button>
+        </nav>
+        <div ref="listBody" class="list-body">
+        <template v-if="tab === 'records'">
+        <p v-if="!fileRows.length" class="empty">暂无文件记录，选择文件后将在这里显示进度。</p>
+        <template v-for="row in pageRows" :key="row.kind === 'job' ? 'job-' + row.job.key : 'record-' + row.record.id">
+        <article v-if="row.kind === 'job'" class="file-row">
           <div class="file-icon" aria-hidden="true">↑</div>
           <div class="file-info">
-            <div class="filename" :title="job.name">{{ job.name }}</div>
-            <div class="meta">{{ size(job.size) }} · {{ phases[job.phase] }} · {{ percent(job) }}%</div>
-            <div class="track"><div :style="{ width: percent(job) + '%' }"></div></div>
-            <div v-if="job.error" class="error">{{ job.error }}</div>
+            <div class="filename" :title="row.job.name">{{ row.job.name }}</div>
+            <div class="meta">{{ size(row.job.size) }} · {{ phases[row.job.phase] }} · {{ percent(row.job) }}%</div>
+            <div class="track"><div :style="{ width: percent(row.job) + '%' }"></div></div>
+            <div v-if="row.job.error" class="error">{{ row.job.error }}</div>
           </div>
           <div class="actions">
-            <button v-if="job.phase === 'paused'" type="button" @click="manager.hasFile(job.key) ? manager.resume(job.key) : job.session && chooseResume(job.session)">继续</button>
-            <button v-else-if="job.phase !== 'completing'" type="button" @click="manager.pause(job.key)">暂停</button>
-            <button v-if="job.phase !== 'completing'" class="danger-link" type="button" @click="askRemove({ key: job.key, name: job.name })">取消</button>
+            <button v-if="row.job.phase === 'paused'" type="button" @click="continueJob(row.job)">继续</button>
+            <button v-else-if="row.job.phase !== 'completing'" type="button" @click="manager.pause(row.job.key)">暂停</button>
+            <button v-if="row.job.phase !== 'completing'" class="danger-link" type="button" @click="askRemove({ key: row.job.key, name: row.job.name })">取消</button>
           </div>
         </article>
-      </section>
-
-      <section class="panel list-panel">
-        <div class="section-heading"><div><h2>文件记录</h2><p>重新登录后可选择原文件继续上传</p></div></div>
-        <p v-if="!records.length" class="empty">暂无文件记录</p>
-        <article v-for="record in records" :key="record.id" class="file-row">
-          <div class="file-icon" aria-hidden="true">▤</div>
+            <article v-else class="file-row">
+              <div class="file-icon" aria-hidden="true">▤</div>
+              <div class="file-info">
+                <div class="filename" :title="row.record.name">{{ row.record.name }}</div>
+                <div class="meta">{{ size(row.record.size) }} · {{ recordStatus(row.record) }} · {{ recordPercent(row.record) }}%</div>
+                <div class="track" role="progressbar" :aria-valuenow="recordPercent(row.record)" aria-valuemin="0" aria-valuemax="100">
+                  <div :style="{ width: recordPercent(row.record) + '%' }"></div>
+                </div>
+              </div>
+              <div class="actions">
+                <button v-if="row.record.status === 'COMPLETED'" type="button" @click="downloadRecord(row.record)">下载</button>
+                <button v-else-if="allPartsUploaded(row.record)" type="button" @click="finishRecord(row.record)">手动合并</button>
+                <button v-else-if="row.record.status === 'UPLOADING'" type="button" @click="resumeRecord(row.record)">续传</button>
+                <button class="danger-link" type="button" @click="askRemove({ session: row.record, name: row.record.name })">删除</button>
+              </div>
+            </article>
+        </template>
+        </template>
+        <template v-else>
+        <p v-if="!cleanupFailures.length" class="empty">暂无清理异常</p>
+        <article v-for="item in pageFailures" :key="item.id" class="file-row">
           <div class="file-info">
-            <div class="filename" :title="record.name">{{ record.name }}</div>
-            <div class="meta">{{ size(record.size) }} · {{ record.status === 'COMPLETED' ? '已完成' : '未完成' }}</div>
+            <div class="filename" :title="item.name">{{ item.name }}</div>
+            <div class="error">{{ item.error }} · 已尝试 {{ item.attempts }}/3 次</div>
+            <div class="meta">{{ item.canRetry ? '自动重试已停止' : item.nextRetryAt ? '下次处理时间 ' + retryTime(item.nextRetryAt) : '等待后台处理' }}</div>
           </div>
-          <div class="actions">
-            <button v-if="record.status === 'COMPLETED'" type="button" @click="downloadRecord(record)">下载</button>
-            <button v-else-if="record.status === 'UPLOADING'" type="button" @click="chooseResume(record)">续传</button>
-            <button class="danger-link" type="button" @click="askRemove({ session: record, name: record.name })">删除</button>
-          </div>
+          <button v-if="item.canRetry" class="secondary" type="button" :disabled="!!retryingCleanup"
+                  @click="retryCleanup(item.id)">重新清理</button>
         </article>
-        <button v-if="records.length >= 50" class="secondary more" type="button" @click="run(manager.loadMore)">加载更多</button>
+        </template>
+        </div>
+        <footer class="pagination">
+          <span>{{ tab === 'records' ? '文件记录' : '最多尝试 3 次' }}</span>
+          <div class="page-controls">
+            <button class="secondary" type="button" :disabled="currentPage <= 1 || loadingPage" @click="currentPage--">上一页</button>
+            <span>{{ currentPage }} / {{ pageCount }}{{ tab === 'records' && manager.hasMore.value ? '+' : '' }}</span>
+            <button class="secondary" type="button" :disabled="!canNext || loadingPage" @click="nextPage">{{ loadingPage ? '加载中' : '下一页' }}</button>
+          </div>
+        </footer>
       </section>
     </div>
 
@@ -180,32 +347,41 @@ onMounted(() => { void run(() => manager.refreshList()) })
 </template>
 
 <style scoped>
-.upload-page { min-height: 100vh; background: #f3f6f5; color: #20332e; padding: 36px 20px 64px; box-sizing: border-box; }
-.page-inner { max-width: 1000px; margin: 0 auto; }
-.page-heading { margin-bottom: 26px; }
-.back { padding: 0; border: 0; color: #48685d; background: none; cursor: pointer; margin-bottom: 24px; font-size: 14px; }
-.eyebrow { color: #407361; font-size: 11px; font-weight: 700; letter-spacing: .18em; }
-h1, h2, p { margin: 0; }
-h1 { font-size: 34px; letter-spacing: -.04em; margin: 6px 0; }
-.page-heading p, .section-heading p, .drop-zone p { color: #63766e; font-size: 14px; }
-.panel { background: white; border: 1px solid #dce5e0; border-radius: 18px; box-shadow: 0 4px 18px #243e3010; margin-bottom: 18px; overflow: hidden; }
-.upload-panel { padding: 20px; }
-.drop-zone { display: flex; align-items: center; flex-direction: column; justify-content: center; padding: 34px 16px; border: 1.5px dashed #9bb8aa; border-radius: 13px; background: #f5faf7; text-align: center; transition: background .15s, border-color .15s; }
+.upload-page { height: 100vh; height: 100dvh; overflow: hidden; background: #f3f6f5; color: #20332e; padding: 20px; box-sizing: border-box; }
+.page-inner { max-width: 1000px; height: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.page-heading { flex-shrink: 0; }
+.back { padding: 0; border: 0; color: #48685d; background: none; cursor: pointer; font-size: 14px; }
+h2, p { margin: 0; }
+.section-heading p, .drop-zone p { color: #63766e; font-size: 14px; }
+.panel { background: white; border: 1px solid #dce5e0; border-radius: 16px; box-shadow: 0 4px 18px #243e3010; overflow: hidden; }
+.upload-panel { padding: 14px; flex-shrink: 0; }
+.drop-zone { display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 14px; padding: 14px; border: 1.5px dashed #9bb8aa; border-radius: 13px; background: #f5faf7; transition: background .15s, border-color .15s; }
 .drop-zone.dragging { background: #e0f2e8; border-color: #237353; }
-.upload-icon { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 16px; background: #dcefe4; color: #216b4e; margin-bottom: 15px; }
+.upload-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px; background: #dcefe4; color: #216b4e; grid-row: span 2; }
 .upload-icon svg { width: 30px; height: 30px; }
-.drop-zone h2 { font-size: 21px; margin-bottom: 6px; }
+.drop-zone h2 { font-size: 18px; }
+.drop-zone p { grid-column: 2; }
+.drop-zone .primary { grid-column: 3; grid-row: 1 / 3; }
 button, select { font: inherit; }
 button { cursor: pointer; }
 .primary, .destructive { border: 0; border-radius: 9px; padding: 10px 21px; color: white; font-weight: 600; }
-.primary { background: #236c50; margin-top: 18px; }
+.primary { background: #236c50; }
 .primary:hover { background: #18553d; }
 .hidden { display: none; }
-.settings { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; padding: 18px 2px 0; font-size: 14px; }
+.settings { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 12px 2px 0; font-size: 14px; }
 .settings label { display: flex; align-items: center; gap: 9px; font-weight: 600; }
 select, .secondary { background: white; border: 1px solid #cedbd3; border-radius: 8px; padding: 7px 12px; color: #315346; }
 .hint { color: #65796f; font-size: 12px; flex: 1; }
-.list-panel { padding: 22px; }
+.list-panel { padding: 14px; }
+.workspace-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.list-tabs { display: flex; flex-shrink: 0; gap: 6px; border-bottom: 1px solid #e3ebe6; padding-bottom: 9px; }
+.list-tabs button { border: 0; border-radius: 8px; padding: 8px 12px; background: transparent; color: #557064; }
+.list-tabs button.selected { background: #e4f1e9; color: #216348; font-weight: 600; }
+.list-body { flex: 1; min-height: 0; overflow: hidden; }
+.list-body .file-row { height: 68px; padding: 6px 2px; flex-wrap: nowrap; }
+.pagination, .page-controls { display: flex; align-items: center; gap: 8px; }
+.pagination { justify-content: space-between; flex-shrink: 0; border-top: 1px solid #e3ebe6; padding-top: 8px; font-size: 13px; color: #65786f; }
+.page-controls .secondary { padding: 5px 9px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .section-heading h2 { font-size: 20px; margin-bottom: 4px; }
 .count { background: #e6f2eb; color: #286348; border-radius: 20px; padding: 4px 11px; font-size: 13px; font-weight: 700; }
@@ -230,9 +406,36 @@ select, .secondary { background: white; border: 1px solid #cedbd3; border-radius
 .destructive { background: #b43c37; }
 button:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 600px) {
-  .upload-page { padding: 20px 12px 40px; }
-  .upload-panel, .list-panel { padding: 14px; }
-  .file-row { flex-wrap: wrap; }
-  .actions { margin-left: auto; }
+  .upload-page { padding: 10px; }
+  .page-inner { gap: 8px; }
+  .upload-panel, .list-panel { padding: 10px; }
+  .drop-zone { column-gap: 8px; padding: 9px; }
+  .upload-icon { width: 32px; height: 32px; }
+  .upload-icon svg { width: 21px; height: 21px; }
+  .drop-zone p, .hint, .pagination > span { display: none; }
+  .drop-zone h2 { grid-row: span 2; font-size: 15px; }
+  .primary { padding: 8px 10px; }
+  .settings { gap: 6px 9px; padding-top: 8px; font-size: 12px; }
+  .settings select, .settings .secondary { padding: 5px 7px; }
+  .list-body .file-row { gap: 7px; }
+  .file-icon { width: 26px; height: 32px; }
+  .actions { gap: 3px; }
+  .actions button { padding: 6px 5px; }
+  .list-tabs button { padding: 6px 8px; }
+  .pagination { justify-content: flex-end; }
+}
+@media (max-height: 549px) {
+  .upload-page { padding: 6px 12px; }
+  .page-inner { gap: 6px; }
+  .upload-panel, .list-panel { padding: 7px 10px; }
+  .drop-zone { padding: 6px 10px; }
+  .upload-icon, .drop-zone p, .hint { display: none; }
+  .drop-zone h2 { grid-column: 1 / 3; grid-row: 1 / 3; }
+  .settings { padding-top: 5px; gap: 5px 10px; }
+  .settings select, .settings .secondary, .page-controls .secondary { padding: 3px 7px; }
+  .list-tabs { padding-bottom: 4px; }
+  .list-tabs button { padding: 4px 8px; }
+  .list-body .file-row { height: 52px; }
+  .pagination { padding-top: 4px; }
 }
 </style>

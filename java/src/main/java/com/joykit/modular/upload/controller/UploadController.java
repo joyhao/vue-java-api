@@ -51,6 +51,17 @@ public class UploadController {
         return Result.success(uploads.list(owner(request), page));
     }
 
+    @GetMapping("/cleanup-failures")
+    public Result<List<com.joykit.modular.upload.repository.UploadStore.CleanupFailure>> cleanupFailures(HttpServletRequest request) {
+        return Result.success(uploads.cleanupFailures(owner(request)));
+    }
+
+    @PostMapping("/{id}/retry-cleanup")
+    public Result<Void> retryCleanup(@PathVariable UUID id, HttpServletRequest request) {
+        uploads.retryCleanup(owner(request), id);
+        return Result.success();
+    }
+
     @GetMapping("/{id}")
     public Result<UploadView> get(@PathVariable UUID id, HttpServletRequest request) {
         return Result.success(uploads.get(owner(request), id));

@@ -8,9 +8,11 @@ import com.joykit.modular.upload.repository.UploadStore.Session;
 import com.joykit.modular.upload.vo.UploadView;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -24,8 +26,12 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,13 +51,17 @@ public class UploadService {
     private final Path root;
     private final Path mediaRoot;
     private final long maxUserBytes;
+    private final ExecutorService cleanupExecutor;
+    private final AtomicBoolean cleanupRunning = new AtomicBoolean();
 
     public UploadService(UploadStore store, TransactionTemplate transaction,
+                         @Qualifier("uploadCleanupExecutor") ExecutorService cleanupExecutor,
                          @Value("${app.upload.root:./data/uploads}") String root,
                          @Value("${app.video.root}") String videoRoot,
                          @Value("${app.upload.max-user-bytes:107374182400}") long maxUserBytes) {
         this.store = store;
         this.transaction = transaction;
+        this.cleanupExecutor = cleanupExecutor;
         this.root = Path.of(root).toAbsolutePath().normalize();
         this.mediaRoot = Path.of(videoRoot).toAbsolutePath().normalize().resolve("uploads");
         this.maxUserBytes = maxUserBytes;
@@ -186,18 +196,16 @@ public class UploadService {
                 catch (IOException exception) { log.warn("Cannot remove assembly temporary file", exception); }
             }
         });
-        cleanSafely(id, "COMPLETED");
         return result;
     }
 
     public void delete(long owner, UUID id) {
-        String status = transaction.execute(tx -> {
+        // Commit the state change before the scheduled cleanup touches disk.
+        transaction.executeWithoutResult(tx -> {
             Session session = require(id, owner, true);
-            if ("CANCELED".equals(session.status()) || "EXPIRED".equals(session.status())) return session.status();
+            if ("CANCELED".equals(session.status()) || "EXPIRED".equals(session.status())) return;
             store.finish(id, "CANCELED");
-            return "CANCELED";
         });
-        cleanSafely(id, status);
     }
 
     public Path download(long owner, UUID id) {
@@ -208,15 +216,43 @@ public class UploadService {
         return path;
     }
 
+    public List<UploadStore.CleanupFailure> cleanupFailures(long owner) {
+        return store.cleanupFailures(owner);
+    }
+
+    public void retryCleanup(long owner, UUID id) {
+        if (!store.retryCleanup(owner, id)) throw conflict("该清理任务当前不可重试");
+    }
+
     @Scheduled(fixedDelayString = "${app.upload.cleanup-interval-ms:60000}", initialDelay = 60000)
     public void cleanup() {
+        if (!cleanupRunning.compareAndSet(false, true)) return;
+        try {
+            cleanupExecutor.execute(() -> {
+                try { cleanupBatch(); }
+                catch (RuntimeException exception) { log.warn("Upload cleanup cycle failed", exception); }
+                finally { cleanupRunning.set(false); }
+            });
+        } catch (RejectedExecutionException exception) {
+            cleanupRunning.set(false);
+            log.warn("Upload cleanup executor unavailable", exception);
+        }
+    }
+
+    private void cleanupBatch() {
         store.expire();
-        for (Session session : store.unclean()) cleanSafely(session.id(), session.status());
+        store.releaseExpiredCleanupLeases();
+        // Bound disk work per cycle and per instance.
+        for (int i = 0; i < 3; i++) {
+            var claimed = store.claimCleanup(UUID.randomUUID());
+            if (claimed.isEmpty()) break;
+            cleanSafely(claimed.get());
+        }
         Path staging = root.resolve("staging");
         if (!Files.isDirectory(staging)) return;
         try (var paths = Files.list(staging)) {
             Instant cutoff = Instant.now().minusSeconds(24 * 60 * 60);
-            paths.forEach(path -> {
+            paths.limit(1000).forEach(path -> {
                 try {
                     if (Files.getLastModifiedTime(path).toInstant().isBefore(cutoff)) Files.deleteIfExists(path);
                 } catch (IOException exception) { log.warn("Cannot clean upload staging file", exception); }
@@ -224,22 +260,39 @@ public class UploadService {
         } catch (IOException exception) { log.warn("Cannot scan upload staging directory", exception); }
     }
 
-    private void cleanSafely(UUID id, String status) {
+    private void cleanSafely(UploadStore.CleanupJob job) {
         try {
-            deleteTree(partsDir(id));
-            if (!"COMPLETED".equals(status)) deleteTree(mediaDir(id));
-            store.removeParts(id);
-            store.markClean(id, status);
+            deleteTree(partsDir(job.id()));
+            if (!"COMPLETED".equals(job.status())) deleteTree(mediaDir(job.id()));
+            transaction.executeWithoutResult(tx -> {
+                if (store.markClean(job)) store.removeParts(job.id());
+            });
         } catch (IOException | RuntimeException exception) {
-            log.warn("Upload cleanup will be retried for {}", id, exception);
+            String reason = exception instanceof AccessDeniedException
+                    ? "文件访问权限不足，请检查存储目录权限"
+                    : "文件或数据库清理失败，请检查磁盘及服务日志";
+            log.warn("Upload cleanup failed for {} on attempt {}", job.id(), job.attempts(), exception);
+            store.cleanupFailed(job, reason);
         }
     }
 
     private static void deleteTree(Path directory) throws IOException {
         if (!Files.exists(directory)) return;
         Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+            private int removed;
+
+            private void yieldDisk() throws IOException {
+                if (++removed % 32 != 0) return;
+                try { Thread.sleep(100); }
+                catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException("Upload cleanup interrupted");
+                }
+            }
+
             @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
                 Files.deleteIfExists(file);
+                yieldDisk();
                 return FileVisitResult.CONTINUE;
             }
             @Override public FileVisitResult visitFileFailed(Path file, IOException exception) throws IOException {
@@ -249,6 +302,7 @@ public class UploadService {
             @Override public FileVisitResult postVisitDirectory(Path dir, IOException exception) throws IOException {
                 if (exception != null && !(exception instanceof NoSuchFileException)) throw exception;
                 Files.deleteIfExists(dir);
+                yieldDisk();
                 return FileVisitResult.CONTINUE;
             }
         });
