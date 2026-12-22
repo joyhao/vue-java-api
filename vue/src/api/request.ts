@@ -93,6 +93,8 @@ export async function accessTokenForUpload(): Promise<string> {
   if (!accessToken) throw new Error('请重新登录')
   return accessToken
 }
+/** 供独立客户端获取当前访问令牌。 */
+export const accessTokenForRequest = accessTokenForUpload
 
 function redirectToLogin() {
   clearInteractiveLogin()

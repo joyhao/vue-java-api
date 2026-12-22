@@ -28,6 +28,15 @@ const accessCards = computed<FeatureCard[]>(() => {
   // 顺序按配置的依赖关系排：先有功能，才能给角色分配；有了角色，才能分配给用户
   const cards: Array<FeatureCard & { shown: boolean }> = [
     {
+      to: '/ws-uploads',
+      shown: hasPermission(PERMISSION.WS_FILE_MANAGE),
+      title: 'WebSocket 文件上传',
+      text: '通过独立 WebSocket 通道上传文件，查看传输速率与耗时。',
+      cta: '进入 WebSocket 上传',
+      variant: 'blue',
+      paths: ['M12 16V4', 'm7 9 5-5 5 5', 'M4 16v4h16v-4'],
+    },
+    {
       to: '/uploads',
       shown: hasPermission(PERMISSION.FILE_MANAGE),
       title: '文件上传',

@@ -41,6 +41,12 @@ const router = createRouter({
       meta: { permission: PERMISSION.FILE_MANAGE },
     },
     {
+      path: '/ws-uploads',
+      name: 'ws-uploads',
+      component: () => import('@/views/WsUploadsView.vue'),
+      meta: { permission: PERMISSION.WS_FILE_MANAGE },
+    },
+    {
       path: '/videos',
       name: 'videos',
       component: () => import('@/views/VideosView.vue'),

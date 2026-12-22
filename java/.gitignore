@@ -11,3 +11,4 @@ target/
 application-local.yml
 logs/
 data/uploads/
+data/ws-uploads/
