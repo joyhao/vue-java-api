@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
+import { markInteractiveLogin } from '@/api/auth-state'
 import { getErrorMessage } from '@/api/errors'
 
 const router = useRouter()
@@ -38,6 +39,7 @@ async function submit() {
       return
     }
     await request.post('/auth/login', { account: form.account.trim(), password: form.password })
+      markInteractiveLogin()
     if (form.remember) localStorage.setItem('joykit-account', form.account.trim())
     else localStorage.removeItem('joykit-account')
     form.password = ''

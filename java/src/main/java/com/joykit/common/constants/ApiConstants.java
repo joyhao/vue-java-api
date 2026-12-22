@@ -9,6 +9,7 @@ public final class ApiConstants {
     public static final String ROLE_PATH = API_PREFIX + "/roles";
     public static final String PERMISSION_PATH = API_PREFIX + "/permissions";
     public static final String VIDEO_PATH = API_PREFIX + "/videos";
+    public static final String UPLOAD_PATH = API_PREFIX + "/uploads";
 
     /** 认证模块固定端点 */
     public static final String AUTH_REGISTER_PATH = AUTH_PATH + "/register";

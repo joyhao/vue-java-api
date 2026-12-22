@@ -1,5 +1,5 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
-import { currentUser } from './auth-state'
+import { clearInteractiveLogin, currentUser } from './auth-state'
 
 const options = {
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
@@ -26,6 +26,7 @@ request.interceptors.response.use(
       currentUser.value = response.data?.data?.user || null
     }
     if (/\/auth\/logout(?:\?|$)/.test(response.config.url || '')) {
+      clearInteractiveLogin()
       accessToken = null
       currentUser.value = null
     }
@@ -71,7 +72,15 @@ export function refreshAccess() {
   return refreshing
 }
 
+/** Worker 上传只在内存中使用访问令牌。 */
+export async function accessTokenForUpload(): Promise<string> {
+  if (!accessToken) await refreshAccess()
+  if (!accessToken) throw new Error('请重新登录')
+  return accessToken
+}
+
 function redirectToLogin() {
+  clearInteractiveLogin()
   currentUser.value = null
   accessToken = null
   if (['/login', '/register'].includes(window.location.pathname)) return

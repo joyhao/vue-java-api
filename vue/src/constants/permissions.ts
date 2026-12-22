@@ -22,4 +22,5 @@ export const PERMISSION = {
 
   VIDEO_LIST: 'video:list',
   VIDEO_SYNC: 'video:sync',
+  FILE_MANAGE: 'file:manage',
 } as const

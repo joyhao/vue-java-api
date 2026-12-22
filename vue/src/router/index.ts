@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { ensureCurrentUser } from '@/api/auth'
-import { hasPermission } from '@/api/auth-state'
+import { hasInteractiveLogin, hasPermission } from '@/api/auth-state'
 import { PERMISSION } from '@/constants/permissions'
 
 declare module 'vue-router' {
@@ -35,6 +35,12 @@ const router = createRouter({
       meta: { permission: PERMISSION.PERMISSION_LIST },
     },
     {
+      path: '/uploads',
+      name: 'uploads',
+      component: () => import('@/views/UploadsView.vue'),
+      meta: { permission: PERMISSION.FILE_MANAGE },
+    },
+    {
       path: '/videos',
       name: 'videos',
       component: () => import('@/views/VideosView.vue'),
@@ -49,6 +55,9 @@ router.beforeEach(async (to) => {
   try {
     await ensureCurrentUser()
   } catch {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  if (to.name === 'uploads' && !hasInteractiveLogin()) {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   // 这里只是把没有权限的入口挡在门外；真正的校验在后端，直接调接口仍会被 403 拒绝

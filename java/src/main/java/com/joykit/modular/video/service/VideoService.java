@@ -286,6 +286,8 @@ public class VideoService {
      * 目录名统一转小写再比较，避免大小写差异漏掉。
      */
     private boolean isSkippedDirectory(Path path) {
+        // 上传模块独立管理自己的文件，避免同步到公开的视频目录。
+        if (path.toAbsolutePath().normalize().equals(videoRoot.resolve("uploads").toAbsolutePath().normalize())) return true;
         String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
         return SKIPPED_DIRECTORY_NAMES.contains(name);
     }

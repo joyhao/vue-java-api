@@ -73,6 +73,8 @@ public class AuthInterceptor implements HandlerInterceptor {
             }
         }
         String path = request.getRequestURI().substring(request.getContextPath().length());
+        // 下载链接由上传模块校验短期随机票据，浏览器下载导航无法携带 Bearer 请求头。
+        if ("GET".equals(method) && path.matches("/api/uploads/download/[A-Za-z0-9_-]{43}")) return true;
         if (AnonymousPaths.PATHS.contains(path)) return true;
 
         AuthService.Identity identity = auth.authenticate(AuthController.token(request));

@@ -15,6 +15,20 @@ export interface LoginUser {
 
 export const currentUser = shallowRef<LoginUser | null>(null)
 
+const INTERACTIVE_LOGIN = 'joykit:interactive-login'
+
+export function markInteractiveLogin() {
+  if (currentUser.value) sessionStorage.setItem(INTERACTIVE_LOGIN, currentUser.value.account)
+}
+
+export function hasInteractiveLogin() {
+  return !!currentUser.value && sessionStorage.getItem(INTERACTIVE_LOGIN) === currentUser.value.account
+}
+
+export function clearInteractiveLogin() {
+  sessionStorage.removeItem(INTERACTIVE_LOGIN)
+}
+
 /**
  * 前端是否显示某个菜单或按钮。只影响展示：后端对每个接口都会再校验一次，
  * 这里返回 false 时用户仍然可以直接调接口，但会被后端以 403 拒绝。
