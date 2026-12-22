@@ -1,14 +1,7 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios'
 import { clearInteractiveLogin, currentUser } from './auth-state'
-import { beginForegroundRequest, endForegroundRequest } from '@/uploads/upload-slots'
 
-type TrackedRequest = InternalAxiosRequestConfig & { _foregroundTracked?: boolean; _retried?: boolean }
-function finishTracking(config?: TrackedRequest) {
-  if (config?._foregroundTracked) {
-    config._foregroundTracked = false
-    endForegroundRequest()
-  }
-}
+type TrackedRequest = InternalAxiosRequestConfig & { _retried?: boolean }
 
 const options = {
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
@@ -25,16 +18,11 @@ request.interceptors.request.use(async (config) => {
   if (!accessToken && !publicRequest) await refreshAccess()
   if (accessToken) config.headers.set('Authorization', `Bearer ${accessToken}`)
   else config.headers.delete('Authorization')
-  if (!/\/uploads(?:\/|\?|$)/.test(config.url || '')) {
-    ;(config as TrackedRequest)._foregroundTracked = true
-    beginForegroundRequest()
-  }
   return config
 })
 
 request.interceptors.response.use(
   (response) => {
-    finishTracking(response.config as TrackedRequest)
     if (/\/auth\/(login|refresh)(?:\?|$)/.test(response.config.url || '')) {
       accessToken = response.data?.data?.accessToken || null
       currentUser.value = response.data?.data?.user || null
@@ -48,7 +36,6 @@ request.interceptors.response.use(
   },
   async (error) => {
     const config = error.config as TrackedRequest | undefined
-    finishTracking(config)
     const publicRequest = /\/auth\/(login|register|refresh)(?:\?|$)/.test(config?.url || '')
     if (error.response?.status !== 401 || !config || publicRequest) return Promise.reject(error)
     if (!config._retried) {
@@ -87,14 +74,12 @@ export function refreshAccess() {
   return refreshing
 }
 
-/** Worker 上传只在内存中使用访问令牌。 */
-export async function accessTokenForUpload(): Promise<string> {
+/** 访问令牌只保存在内存中。 */
+export async function accessTokenForRequest(): Promise<string> {
   if (!accessToken) await refreshAccess()
   if (!accessToken) throw new Error('请重新登录')
   return accessToken
 }
-/** 供独立客户端获取当前访问令牌。 */
-export const accessTokenForRequest = accessTokenForUpload
 
 function redirectToLogin() {
   clearInteractiveLogin()

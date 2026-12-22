@@ -37,15 +37,6 @@ const accessCards = computed<FeatureCard[]>(() => {
       paths: ['M12 16V4', 'm7 9 5-5 5 5', 'M4 16v4h16v-4'],
     },
     {
-      to: '/uploads',
-      shown: hasPermission(PERMISSION.FILE_MANAGE),
-      title: '文件上传',
-      text: '上传、暂停和恢复文件任务，管理并下载自己的文件。',
-      cta: '进入文件管理',
-      variant: 'teal',
-      paths: ['M12 16V4', 'm7 9 5-5 5 5', 'M4 16v4h16v-4'],
-    },
-    {
       to: '/permissions',
       shown: hasPermission(PERMISSION.PERMISSION_LIST),
       title: '功能管理',

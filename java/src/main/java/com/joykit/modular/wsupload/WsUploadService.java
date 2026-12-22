@@ -299,7 +299,11 @@ public class WsUploadService {
                 deleteTree(target);
                 if ("CANCELED".equals(s.status())) deleteTree(mediaDirectory(s.id()));
                 db.update("DELETE FROM public.ws_upload_part WHERE upload_id = ?", s.id());
-                db.update("UPDATE public.ws_upload_session SET cleaned = true WHERE id = ?", s.id());
+                if ("CANCELED".equals(s.status())) {
+                    db.update("DELETE FROM public.ws_upload_session WHERE id = ? AND status = 'CANCELED'", s.id());
+                } else {
+                    db.update("UPDATE public.ws_upload_session SET cleaned = true WHERE id = ?", s.id());
+                }
             } catch (IOException e) {
                 log.warn("WebSocket upload cleanup failed for {}", s.id(), e);
                 db.update("UPDATE public.ws_upload_session SET cleanup_attempts = cleanup_attempts + 1 WHERE id = ?", s.id());
