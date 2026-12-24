@@ -37,6 +37,15 @@ const accessCards = computed<FeatureCard[]>(() => {
       paths: ['M12 16V4', 'm7 9 5-5 5 5', 'M4 16v4h16v-4'],
     },
     {
+      to: '/images',
+      shown: hasPermission(PERMISSION.IMAGE_LIST),
+      title: '图片管理',
+      text: '同步图片目录，按名称搜索，查看缩略图和原图。',
+      cta: '进入图片管理',
+      variant: 'teal',
+      paths: ['M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'm8.5 14 2.5-3 3 4 2-2.5 2.5 3', 'M8.5 9.5h.01'],
+    },
+    {
       to: '/permissions',
       shown: hasPermission(PERMISSION.PERMISSION_LIST),
       title: '功能管理',
@@ -127,7 +136,7 @@ async function logout() {
     <section v-if="accessCards.length" class="section" aria-label="权限管理">
       <div class="section__head">
         <h2>管理功能</h2>
-        <span>文件、功能、角色与用户</span>
+        <span>文件、图片、功能、角色与用户</span>
       </div>
       <div class="grid">
         <RouterLink v-for="card in accessCards" :key="card.to" :to="card.to" class="feature" :class="`feature--${card.variant}`">

@@ -46,6 +46,12 @@ const router = createRouter({
       component: () => import('@/views/VideosView.vue'),
       meta: { permission: PERMISSION.VIDEO_LIST },
     },
+    {
+      path: '/images',
+      name: 'images',
+      component: () => import('@/views/ImagesView.vue'),
+      meta: { permission: PERMISSION.IMAGE_LIST },
+    },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

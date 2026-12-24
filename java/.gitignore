@@ -12,3 +12,4 @@ application-local.yml
 logs/
 data/uploads/
 data/ws-uploads/
+data/images/

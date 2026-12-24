@@ -1,0 +1,493 @@
+package com.joykit.modular.image.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.joykit.common.constants.ApiConstants;
+import com.joykit.common.exception.BusinessException;
+import com.joykit.common.exception.DatabaseWrites;
+import com.joykit.common.result.PageResult;
+import com.joykit.common.result.Result;
+import com.joykit.common.util.Utils;
+import com.joykit.modular.image.dto.ImageQueryDTO;
+import com.joykit.modular.image.mapper.ImageMapper;
+import com.joykit.modular.image.mapping.ImageMapping;
+import com.joykit.modular.image.po.ImagePO;
+import com.joykit.modular.image.vo.ImageSyncVO;
+import com.joykit.modular.image.vo.ImageVO;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.FileImageInputStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.util.StringUtils;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
+
+@Service
+public class ImageService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ImageService.class);
+    /** 可以扫描入库的图片扩展名及其响应类型。类型只按扩展名判断，不去读文件内容猜。 */
+    private static final Map<String, String> IMAGE_TYPES = Map.of(
+            "jpg", MediaType.IMAGE_JPEG_VALUE,
+            "jpeg", MediaType.IMAGE_JPEG_VALUE,
+            "png", MediaType.IMAGE_PNG_VALUE,
+            "gif", MediaType.IMAGE_GIF_VALUE,
+            "bmp", "image/bmp",
+            "webp", "image/webp",
+            "svg", "image/svg+xml",
+            "ico", "image/x-icon",
+            "avif", "image/avif");
+    /** Java 自带解码器的格式，能生成缩略图；带透明通道的格式一律存成 PNG。 */
+    private static final Map<String, String> THUMBNAIL_TYPES = Map.of(
+            "jpg", "jpg",
+            "jpeg", "jpg",
+            "png", "png",
+            "gif", "png",
+            "bmp", "png");
+    private static final Set<String> SKIPPED_DIRECTORY_NAMES = Set.of(
+            "system volume information", "$recycle.bin", "recycler", "config.msi", "recovery", ".trashes");
+    private static final Pattern ID_PATTERN = Pattern.compile("[0-9a-fA-F-]{36}");
+    /** 缩略图最长边的像素数 */
+    private static final int THUMBNAIL_EDGE = 480;
+
+    private final ImageMapper imageMapper;
+    private final ImageMapping imageMapping;
+    private final TransactionTemplate transaction;
+    private final ImageSyncStatus syncStatus;
+    private final ExecutorService syncExecutor;
+    private final Path imageRoot;
+    private final Path thumbnailDirectory;
+    /** Nginx 静态托管图片的地址前缀；未配置时为空串，原图改由本服务的接口返回 */
+    private final String publicBaseUrl;
+    /** 当前实例上是否有同步正在进行；同一时刻只允许一个 */
+    private final AtomicBoolean syncRunning = new AtomicBoolean();
+
+    public ImageService(
+            ImageMapper imageMapper,
+            ImageMapping imageMapping,
+            TransactionTemplate transaction,
+            ImageSyncStatus syncStatus,
+            @Qualifier("imageSyncExecutor") ExecutorService syncExecutor,
+            @Value("${app.image.root:./data/images}") String imageRoot,
+            @Value("${app.image.public-base-url:}") String publicBaseUrl,
+            @Value("${app.image.thumbnail-directory:${java.io.tmpdir}/joykit-image-thumbnails}")
+            String thumbnailDirectory) {
+        this.imageMapper = imageMapper;
+        this.imageMapping = imageMapping;
+        this.transaction = transaction;
+        this.syncStatus = syncStatus;
+        this.syncExecutor = syncExecutor;
+        this.imageRoot = Path.of(imageRoot).toAbsolutePath().normalize();
+        // 拼接时要求前缀以 / 结尾，这里补齐，配置里写不写都可以
+        String base = publicBaseUrl.strip();
+        this.publicBaseUrl = base.isEmpty() || base.endsWith("/") ? base : base + "/";
+        this.thumbnailDirectory = Path.of(thumbnailDirectory).toAbsolutePath().normalize();
+    }
+
+    /** 可以直接写回响应的图片文件：磁盘路径和响应类型 */
+    public record ImageFile(Path path, String contentType) {
+    }
+
+    @Transactional(readOnly = true)
+    public Result<PageResult<ImageVO>> findPage(ImageQueryDTO dto) {
+        // 传 true 或者不传（null）都统计总数，只有显式传 false 才跳过
+        boolean withCount = !Boolean.FALSE.equals(dto.getWithCount());
+        var query = new LambdaQueryWrapper<ImagePO>();
+        if (StringUtils.hasText(dto.getKeyword())) {
+            query.apply("name ILIKE {0} ESCAPE '!'", Utils.contains(dto.getKeyword()));
+        }
+        // 同名文件可能分属不同子目录，补上 id 作为第二排序键，翻页时顺序才稳定
+        query.orderByAsc(ImagePO::getName).orderByAsc(ImagePO::getId);
+
+        Page<ImagePO> page = imageMapper.selectPage(
+                new Page<>(dto.getPageIndex(), dto.getPageSize(), withCount), query);
+        List<ImageVO> list = page.getRecords().stream().map(this::toVo).toList();
+        return Result.success(new PageResult<>(withCount ? page.getTotal() : null, list));
+    }
+
+    /**
+     * 发起一次同步并立即返回，同步在后台线程里执行；进展记录在 {@link ImageSyncStatus} 里，页面在同步期间定时查询。
+     *
+     * @return 本次同步的编号，与状态里的 id 一致
+     */
+    public UUID startSync() {
+        // 同一时刻只跑一个同步：重复点击直接拒绝，等这一次结束再发起新的
+        if (!syncRunning.compareAndSet(false, true)) {
+            throw new BusinessException(BusinessException.Kind.CONFLICT, "图片同步正在进行中，请等待它完成");
+        }
+        UUID id = UUID.randomUUID();
+        // 先记下“进行中”再把任务交给后台线程：后台线程写入的结果一定排在它后面
+        syncStatus.update(ImageSyncStatus.Event.running(id));
+        try {
+            syncExecutor.execute(() -> runSync(id));
+        } catch (RejectedExecutionException exception) {
+            LOG.warn("图片同步任务未能启动", exception);
+            syncRunning.set(false);
+            syncStatus.update(ImageSyncStatus.Event.failed(id, "图片同步任务未能启动，请稍后重试"));
+        }
+        return id;
+    }
+
+    /** 后台线程里的同步主体：无论成败都记下一个结局 */
+    private void runSync(UUID id) {
+        ImageSyncStatus.Event outcome;
+        try {
+            outcome = ImageSyncStatus.Event.done(id, scanAndApply());
+        } catch (BusinessException exception) {
+            // 业务异常的消息本来就是写给使用者看的（例如目录不存在），可以原样下发
+            outcome = ImageSyncStatus.Event.failed(id, exception.getMessage());
+        } catch (RuntimeException exception) {
+            LOG.error("图片同步失败", exception);
+            outcome = ImageSyncStatus.Event.failed(id, "图片同步失败，请稍后重试");
+        }
+        // 先解除“进行中”再记录结果：页面看到结果后立刻再次同步时不会被拒绝
+        syncRunning.set(false);
+        syncStatus.update(outcome);
+    }
+
+    /**
+     * 同步图片目录到数据库（增量同步），阻塞到同步结束。
+     * <p>
+     * 目录扫描、读文件大小和图片头都在事务外完成：这些磁盘操作可能很久，包在事务里会一直占着一个数据库连接。
+     * 事务里只做数据库写入，要么全部提交，要么整体回滚。做法与视频同步相同。
+     */
+    ImageSyncVO scanAndApply() {
+        List<ScannedImage> files = scanImages();
+        return transaction.execute(status -> applySync(files));
+    }
+
+    /** 扫描到的图片文件：相对路径、文件名、大小和像素尺寸都在事务外读好 */
+    private record ScannedImage(String relativePath, String name, long size, Integer width, Integer height) {
+    }
+
+    private ImageSyncVO applySync(List<ScannedImage> files) {
+        Instant now = Instant.now();
+        // 把库里现有记录读进 Map，key 是图片 id；处理过的文件从 Map 里移除，最后剩下的就是磁盘上已经没有的
+        Map<String, ImagePO> existing = imageMapper.selectList(new LambdaQueryWrapper<>())
+                .stream()
+                .collect(Collectors.toMap(ImagePO::getId, po -> po));
+
+        long inserted = 0;
+        long updated = 0;
+        for (ScannedImage image : files) {
+            String id = idFor(image.relativePath());
+            ImagePO po = existing.remove(id);
+            if (po == null) {
+                ImagePO created = new ImagePO();
+                created.setId(id);
+                created.setName(image.name());
+                created.setRelativePath(image.relativePath());
+                created.setFileSize(image.size());
+                created.setWidth(image.width());
+                created.setHeight(image.height());
+                created.setCreatedAt(now);
+                created.setUpdatedAt(now);
+                created.setSyncedAt(now);
+                // 两次同步同时进行时，后到的那一个会撞上唯一约束，按冲突处理而不是报 500
+                DatabaseWrites.write("图片记录已存在", () -> imageMapper.insert(created));
+                inserted++;
+            } else {
+                // 路径不变时 id 不变，文件被替换后只有大小能说明内容变过
+                boolean changed = image.size() != (po.getFileSize() == null ? 0 : po.getFileSize());
+                po.setName(image.name());
+                po.setRelativePath(image.relativePath());
+                po.setFileSize(image.size());
+                po.setWidth(image.width());
+                po.setHeight(image.height());
+                po.setSyncedAt(now);
+                if (changed) {
+                    po.setUpdatedAt(now);
+                    updated++;
+                    // 文件内容变了，按旧内容生成的缩略图不能再用了
+                    deleteThumbnailQuietly(po);
+                }
+                imageMapper.updateById(po);
+            }
+        }
+
+        // Map 里剩下的都是“库里有、磁盘上找不到”的记录
+        long removed = existing.isEmpty() ? 0 : imageMapper.deleteBatchIds(existing.keySet());
+        existing.values().forEach(this::deleteThumbnailQuietly);
+
+        Long total = imageMapper.selectCount(new LambdaQueryWrapper<>());
+        LOG.info("图片同步完成: 扫描 {}, 新增 {}, 更新 {}, 移除 {}, 库内 {}",
+                files.size(), inserted, updated, removed, total);
+        return new ImageSyncVO(
+                files.size(),
+                inserted,
+                updated,
+                removed,
+                total == null ? 0 : total);
+    }
+
+    private List<ScannedImage> scanImages() {
+        if (!Files.isDirectory(imageRoot)) {
+            throw new BusinessException(BusinessException.Kind.VALIDATION,
+                    "图片目录不存在或不是目录: " + imageRoot);
+        }
+        List<Path> files = new ArrayList<>();
+        collectImages(imageRoot, files);
+        // 同步前排好序，保证每次同步的处理顺序一致
+        files.sort(Comparator.<Path, String>comparing(
+                path -> imageRoot.relativize(path).toString(), String.CASE_INSENSITIVE_ORDER));
+        List<ScannedImage> scanned = new ArrayList<>(files.size());
+        for (Path path : files) {
+            // 读不到大小（被占用、没有权限）就记 0，不让整个同步失败
+            long size = 0;
+            try {
+                size = Files.size(path);
+            } catch (IOException exception) {
+                LOG.warn("无法读取文件大小 {}: {}", path, exception.getMessage());
+            }
+            int[] pixels = pixels(path);
+            scanned.add(new ScannedImage(
+                    imageRoot.relativize(path).toString(),
+                    path.getFileName().toString(),
+                    size,
+                    pixels == null ? null : pixels[0],
+                    pixels == null ? null : pixels[1]));
+        }
+        return scanned;
+    }
+
+    /**
+     * 递归遍历目录，把图片文件追加到 result。
+     * 读不了的目录（权限、被占用等）只记 warn 日志并跳过，不中断整个同步。
+     */
+    private void collectImages(Path directory, List<Path> result) {
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+            for (Path path : stream) {
+                // NOFOLLOW_LINKS：不跟随符号链接判断目录，避免链接指回上层造成无限递归
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                    if (!isSkippedDirectory(path)) {
+                        collectImages(path, result);
+                    }
+                } else if (Files.isRegularFile(path) && isImage(path)) {
+                    result.add(path.toAbsolutePath().normalize());
+                }
+            }
+        } catch (IOException | DirectoryIteratorException | SecurityException exception) {
+            LOG.warn("跳过无法读取的目录 {}: {}", directory, exception.getMessage());
+        }
+    }
+
+    private boolean isSkippedDirectory(Path path) {
+        String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
+        return SKIPPED_DIRECTORY_NAMES.contains(name);
+    }
+
+    private static boolean isImage(Path path) {
+        return IMAGE_TYPES.containsKey(extension(path.getFileName().toString()));
+    }
+
+    /** 取最后一个 '.' 之后的扩展名并转成小写；没有扩展名时返回空串 */
+    private static String extension(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private static String idFor(String relative) {
+        return UUID.nameUUIDFromBytes(relative.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    /** 缩略图缓存文件：jpg 来源存成 JPEG，其余能解码的格式存成 PNG（保留透明通道） */
+    private static Path thumbnailPath(Path directory, ImagePO po) {
+        String format = "jpg".equals(THUMBNAIL_TYPES.get(extension(po.getName()))) ? "jpg" : "png";
+        return directory.resolve(po.getId() + "." + format);
+    }
+
+    private void deleteThumbnailQuietly(ImagePO po) {
+        try {
+            Files.deleteIfExists(thumbnailPath(thumbnailDirectory, po));
+        } catch (IOException exception) {
+            // 缩略图只是缓存，删不掉也只是多占一点磁盘
+            LOG.warn("删除图片缩略图失败 {}: {}", po.getId(), exception.getMessage());
+        }
+    }
+
+    public ImageFile thumbnail(String id) {
+        ImagePO po = requireImage(id);
+        Path source = resolveFile(po);
+        Path cached = thumbnailPath(thumbnailDirectory, po);
+        String extension = extension(po.getName());
+        if (!Files.isRegularFile(cached) && THUMBNAIL_TYPES.containsKey(extension)) {
+            generateThumbnail(source, cached, extension);
+        }
+        // 没有缩略图（格式无法解码、文件损坏）时退回原图
+        if (Files.isRegularFile(cached)) {
+            return new ImageFile(cached, "jpg".equals(extension) ? MediaType.IMAGE_JPEG_VALUE : MediaType.IMAGE_PNG_VALUE);
+        }
+        return new ImageFile(source, IMAGE_TYPES.get(extension));
+    }
+
+    public ImageFile content(String id) {
+        ImagePO po = requireImage(id);
+        return new ImageFile(resolveFile(po), IMAGE_TYPES.getOrDefault(extension(po.getName()),
+                MediaType.APPLICATION_OCTET_STREAM_VALUE));
+    }
+
+    private ImagePO requireImage(String id) {
+        if (id == null || !ID_PATTERN.matcher(id).matches()) {
+            throw notFound();
+        }
+        ImagePO po = imageMapper.selectById(id);
+        // relative_path 为空说明记录还没登记到文件，和不存在一样处理
+        if (po == null || po.getRelativePath() == null) {
+            throw notFound();
+        }
+        return po;
+    }
+
+    private Path resolveFile(ImagePO po) {
+        Path path = imageRoot.resolve(po.getRelativePath()).toAbsolutePath().normalize();
+        // normalize 之后必须仍落在图片根目录内，防止 relative_path 里夹带 .. 访问到目录之外的文件
+        if (!path.startsWith(imageRoot) || !Files.isRegularFile(path)) {
+            throw new BusinessException(BusinessException.Kind.NOT_FOUND, "图片文件不存在或已被移动");
+        }
+        return path;
+    }
+
+    private ImageVO toVo(ImagePO po) {
+        String base = ApiConstants.API_PREFIX + "/images/" + po.getId();
+        // 图片文件由 Nginx 静态托管时，原图直接拼出它的地址；相对路径里的分隔符统一成 /，再做 URL 编码
+        String publicUrl = publicBaseUrl.isEmpty() ? null
+                : publicBaseUrl + UriUtils.encodePath(
+                        po.getRelativePath().replace(File.separatorChar, '/'), StandardCharsets.UTF_8);
+        return imageMapping.poToVo(po, urlFor(base + "/thumbnail"), urlFor(base + "/content"), publicUrl);
+    }
+
+    private static String urlFor(String path) {
+        return ServletUriComponentsBuilder.fromCurrentContextPath().path(path).toUriString();
+    }
+
+    private static BusinessException notFound() {
+        return new BusinessException(BusinessException.Kind.NOT_FOUND, "图片文件不存在");
+    }
+
+    /** 只读图片头部的宽高，不解码整张图；格式无法识别或文件损坏时返回 null */
+    private static int[] pixels(Path file) {
+        try (FileImageInputStream input = new FileImageInputStream(file.toFile())) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                return null;
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                return new int[] {reader.getWidth(0), reader.getHeight(0)};
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException exception) {
+            return null;
+        }
+    }
+
+    /** 生成缩略图并缓存到 target；失败时只记日志，由调用方退回原图 */
+    private void generateThumbnail(Path source, Path target, String extension) {
+        Path temp = null;
+        try {
+            String format = THUMBNAIL_TYPES.get(extension);
+            BufferedImage decoded = readReduced(source);
+            if (decoded == null) {
+                return;
+            }
+            Files.createDirectories(thumbnailDirectory);
+            // 先写临时文件再原子重命名：并发请求不会读到写了一半的缩略图
+            temp = Files.createTempFile(thumbnailDirectory, "thumb-", "." + format);
+            // JPEG 不支持透明通道，透明部分按白底处理
+            BufferedImage thumbnail = scale(decoded, "jpg".equals(format));
+            if (!ImageIO.write(thumbnail, format, temp.toFile())) {
+                return;
+            }
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            temp = null;
+        } catch (IOException | RuntimeException exception) {
+            LOG.warn("生成图片缩略图失败 {}: {}", source, exception.getMessage());
+        } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException exception) {
+                    LOG.warn("删除临时缩略图失败 {}: {}", temp, exception.getMessage());
+                }
+            }
+        }
+    }
+
+    /** 解码整张图。大图先按比例跳过像素采样，解码后最多比目标尺寸大一倍，再精缩到目标尺寸。 */
+    private static BufferedImage readReduced(Path source) throws IOException {
+        try (FileImageInputStream input = new FileImageInputStream(source.toFile())) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                return null;
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                int sample = Math.max(1, Math.max(reader.getWidth(0), reader.getHeight(0)) / THUMBNAIL_EDGE);
+                ImageReadParam param = reader.getDefaultReadParam();
+                param.setSourceSubsampling(sample, sample, 0, 0);
+                return reader.read(0, param);
+            } finally {
+                reader.dispose();
+            }
+        }
+    }
+
+    /** 等比缩放到最长边不超过 THUMBNAIL_EDGE；小图不放大 */
+    private static BufferedImage scale(BufferedImage source, boolean opaque) {
+        double ratio = Math.min(1.0, (double) THUMBNAIL_EDGE / Math.max(source.getWidth(), source.getHeight()));
+        int width = Math.max(1, (int) Math.round(source.getWidth() * ratio));
+        int height = Math.max(1, (int) Math.round(source.getHeight() * ratio));
+        BufferedImage target = new BufferedImage(width, height,
+                opaque ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = target.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            if (opaque) {
+                graphics.setColor(java.awt.Color.WHITE);
+                graphics.fillRect(0, 0, width, height);
+            }
+            graphics.drawImage(source, 0, 0, width, height, null);
+        } finally {
+            graphics.dispose();
+        }
+        return target;
+    }
+}

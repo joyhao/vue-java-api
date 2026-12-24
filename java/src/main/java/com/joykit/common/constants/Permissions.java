@@ -29,4 +29,7 @@ public final class Permissions {
     public static final String VIDEO_LIST = "video:list";
     public static final String VIDEO_SYNC = "video:sync";
     public static final String WS_FILE_MANAGE = "ws_file:manage";
+
+    public static final String IMAGE_LIST = "image:list";
+    public static final String IMAGE_SYNC = "image:sync";
 }
