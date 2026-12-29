@@ -38,7 +38,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequirePermission(Permissions.IMAGE_LIST)
 public class ImageController {
     private final ImageService imageService;
-    private final ImageSyncStatus imageSyncStatus;
 
     @Operation(summary = ImageApiDocs.LIST_SUMMARY, description = ImageApiDocs.LIST_DESCRIPTION)
     @PostMapping("/page")
@@ -50,13 +49,13 @@ public class ImageController {
     @PostMapping("/sync")
     @RequirePermission(Permissions.IMAGE_SYNC)
     public Result<UUID> sync() {
-        return Result.success(imageService.startSync());
+        return imageService.startSync();
     }
 
     @Operation(summary = ImageApiDocs.SYNC_STATE_SUMMARY, description = ImageApiDocs.SYNC_STATE_DESCRIPTION)
-    @GetMapping("/sync")
+    @GetMapping("/sync/status")
     public Result<ImageSyncStatus.Event> syncState() {
-        return Result.success(imageSyncStatus.current());
+        return imageService.syncState();
     }
 
     @Operation(summary = ImageApiDocs.THUMBNAIL_SUMMARY, description = ImageApiDocs.THUMBNAIL_DESCRIPTION)

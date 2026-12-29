@@ -224,7 +224,7 @@ class ImageServiceTest {
         writePng("alpha.png", 8, 4);
         when(imageMapper.selectList(any())).thenReturn(List.of());
 
-        UUID id = service.startSync();
+        UUID id = service.startSync().getData();
 
         // 执行器在当前线程里跑完了任务：先推送“进行中”，再推送结果，编号都与发起时返回的一致
         var events = ArgumentCaptor.forClass(ImageSyncStatus.Event.class);

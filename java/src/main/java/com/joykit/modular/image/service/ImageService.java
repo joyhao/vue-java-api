@@ -145,12 +145,17 @@ public class ImageService {
         return Result.success(pageResult);
     }
 
+    /** 最近一次同步的状态；这个实例启动后还没有同步过时 data 为 null */
+    public Result<ImageSyncStatus.Event> syncState() {
+        return Result.success(syncStatus.current());
+    }
+
     /**
      * 发起一次同步并立即返回，同步在后台线程里执行；进展记录在 {@link ImageSyncStatus} 里，页面在同步期间定时查询。
      *
      * @return 本次同步的编号，与状态里的 id 一致
      */
-    public UUID startSync() {
+    public Result<UUID> startSync() {
         // 同一时刻只跑一个同步：重复点击直接拒绝，等这一次结束再发起新的
         if (!syncRunning.compareAndSet(false, true)) {
             throw new BusinessException(BusinessException.Kind.CONFLICT, "图片同步正在进行中，请等待它完成");
@@ -165,14 +170,15 @@ public class ImageService {
             syncRunning.set(false);
             syncStatus.update(ImageSyncStatus.Event.failed(id, "图片同步任务未能启动，请稍后重试"));
         }
-        return id;
+        return Result.success(id);
     }
 
     /** 后台线程里的同步主体：无论成败都记下一个结局 */
     private void runSync(UUID id) {
         ImageSyncStatus.Event outcome;
         try {
-            outcome = ImageSyncStatus.Event.done(id, scanAndApply());
+            ImageSyncVO result = scanAndApply();
+            outcome = ImageSyncStatus.Event.done(id, result);
         } catch (BusinessException exception) {
             // 业务异常的消息本来就是写给使用者看的（例如目录不存在），可以原样下发
             outcome = ImageSyncStatus.Event.failed(id, exception.getMessage());

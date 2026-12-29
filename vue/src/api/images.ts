@@ -58,7 +58,7 @@ export const syncImages = () =>
 
 /** 查询最近一次同步的状态；服务启动后还没有同步过时返回 null */
 export const getImageSyncState = () =>
-  request.get<Result<ImageSyncState | null>>('/images/sync').then((response) => response.data.data)
+  request.get<Result<ImageSyncState | null>>('/images/sync/status').then((response) => response.data.data)
 
 /**
  * 在同步进行期间每隔一段时间查询一次状态，同步结束后把结果交给 onState，然后停止查询。
