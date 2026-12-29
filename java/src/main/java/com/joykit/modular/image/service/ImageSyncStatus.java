@@ -15,9 +15,6 @@ public class ImageSyncStatus {
     /** 一次同步的结局：进行中、已完成、失败 */
     public enum Status { RUNNING, DONE, FAILED }
 
-    private final AtomicReference<Event> last = new AtomicReference<>();
-
-
     /** 最近一次同步的状态；result 和 message 只在对应的结局下有值 */
     public record Event(UUID id, Status status, ImageSyncVO result, String message) {
         public static Event running(UUID id) {
@@ -33,6 +30,8 @@ public class ImageSyncStatus {
         }
     }
 
+    private final AtomicReference<Event> last = new AtomicReference<>();
+
     /** 最近一次同步的状态；这个实例启动后还没有同步过时为 null */
     public Event current() {
         return last.get();
@@ -41,15 +40,5 @@ public class ImageSyncStatus {
     /** 记录一次状态变化 */
     public void update(Event event) {
         last.set(event);
-    }
-
-    /**
-     * 写入某一次同步的结局，但只在它仍是最近一次同步时生效。
-     * <p>
-     * 解除“进行中”到写入结局之间，别人可能已经发起了新的同步；旧同步的结果不能盖掉新的“进行中”，
-     * 否则页面会把已经结束的那次当成本次的结果，然后停止查询。
-     */
-    public void finish(UUID id, Event outcome) {
-        last.updateAndGet(current -> current != null && current.id().equals(id) ? outcome : current);
     }
 }

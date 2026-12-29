@@ -150,7 +150,7 @@ public class ImageService {
      *
      * @return 本次同步的编号，与状态里的 id 一致
      */
-    public Result<UUID> startSync() {
+    public UUID startSync() {
         // 同一时刻只跑一个同步：重复点击直接拒绝，等这一次结束再发起新的
         if (!syncRunning.compareAndSet(false, true)) {
             throw new BusinessException(BusinessException.Kind.CONFLICT, "图片同步正在进行中，请等待它完成");
@@ -163,14 +163,14 @@ public class ImageService {
         } catch (RejectedExecutionException exception) {
             LOG.warn("图片同步任务未能启动", exception);
             syncRunning.set(false);
-            syncStatus.finish(id, ImageSyncStatus.Event.failed(id, "图片同步任务未能启动，请稍后重试"));
+            syncStatus.update(ImageSyncStatus.Event.failed(id, "图片同步任务未能启动，请稍后重试"));
         }
-        return Result.success(id);
+        return id;
     }
 
     /** 后台线程里的同步主体：无论成败都记下一个结局 */
     private void runSync(UUID id) {
-        ImageSyncStatus.Event outcome = ImageSyncStatus.Event.failed(id, "图片同步失败，请稍后重试");
+        ImageSyncStatus.Event outcome;
         try {
             outcome = ImageSyncStatus.Event.done(id, scanAndApply());
         } catch (BusinessException exception) {
@@ -178,12 +178,11 @@ public class ImageService {
             outcome = ImageSyncStatus.Event.failed(id, exception.getMessage());
         } catch (RuntimeException exception) {
             LOG.error("图片同步失败", exception);
-        } finally {
-            // 先解除“进行中”再记录结果：页面看到结果后立刻再次同步时不会被拒绝
-            syncRunning.set(false);
-            // 只认这次同步的结局：两步之间可能已经有人发起了新的同步，旧结果不能盖掉它
-            syncStatus.finish(id, outcome);
+            outcome = ImageSyncStatus.Event.failed(id, "图片同步失败，请稍后重试");
         }
+        // 先解除“进行中”再记录结果：页面看到结果后立刻再次同步时不会被拒绝
+        syncRunning.set(false);
+        syncStatus.update(outcome);
     }
 
     /**
