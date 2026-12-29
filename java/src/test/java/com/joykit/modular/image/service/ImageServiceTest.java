@@ -224,16 +224,19 @@ class ImageServiceTest {
         writePng("alpha.png", 8, 4);
         when(imageMapper.selectList(any())).thenReturn(List.of());
 
-        UUID id = service.startSync();
+        UUID id = service.startSync().getData();
 
-        // 执行器在当前线程里跑完了任务：先推送“进行中”，再推送结果，编号都与发起时返回的一致
+        // 执行器在当前线程里跑完了任务：先推送“进行中”，再按编号写入结局，编号都与发起时返回的一致
         var events = ArgumentCaptor.forClass(ImageSyncStatus.Event.class);
-        verify(syncStatus, times(2)).update(events.capture());
-        assertEquals(
-                List.of(ImageSyncStatus.Status.RUNNING, ImageSyncStatus.Status.DONE),
-                events.getAllValues().stream().map(ImageSyncStatus.Event::status).toList());
-        assertEquals(id, events.getAllValues().get(1).id());
-        assertEquals(1, events.getAllValues().get(1).result().scanned());
+        verify(syncStatus).update(events.capture());
+        assertEquals(ImageSyncStatus.Status.RUNNING, events.getValue().status());
+        assertEquals(id, events.getValue().id());
+
+        var outcomes = ArgumentCaptor.forClass(ImageSyncStatus.Event.class);
+        verify(syncStatus).finish(any(), outcomes.capture());
+        assertEquals(ImageSyncStatus.Status.DONE, outcomes.getValue().status());
+        assertEquals(id, outcomes.getValue().id());
+        assertEquals(1, outcomes.getValue().result().scanned());
     }
 
     @Test
@@ -249,10 +252,11 @@ class ImageServiceTest {
 
         executor.runPending();
 
-        verify(syncStatus, times(2)).update(any());
+        verify(syncStatus, times(1)).finish(any(), any());
         // 上一次同步结束后可以再次发起
         service.startSync();
-        verify(syncStatus, times(4)).update(any());
+        verify(syncStatus, times(2)).update(any());
+        verify(syncStatus, times(2)).finish(any(), any());
     }
 
     @Test
@@ -262,9 +266,9 @@ class ImageServiceTest {
         service.startSync();
 
         // 目录不存在是使用者能处理的问题，原因原样下发
-        var events = ArgumentCaptor.forClass(ImageSyncStatus.Event.class);
-        verify(syncStatus, times(2)).update(events.capture());
-        ImageSyncStatus.Event outcome = events.getAllValues().get(1);
+        var outcomes = ArgumentCaptor.forClass(ImageSyncStatus.Event.class);
+        verify(syncStatus).finish(any(), outcomes.capture());
+        ImageSyncStatus.Event outcome = outcomes.getValue();
         assertEquals(ImageSyncStatus.Status.FAILED, outcome.status());
         assertTrue(outcome.message().contains("图片目录不存在"));
     }
@@ -277,9 +281,9 @@ class ImageServiceTest {
 
         service.startSync();
 
-        var events = ArgumentCaptor.forClass(ImageSyncStatus.Event.class);
-        verify(syncStatus, times(2)).update(events.capture());
-        ImageSyncStatus.Event outcome = events.getAllValues().get(1);
+        var outcomes = ArgumentCaptor.forClass(ImageSyncStatus.Event.class);
+        verify(syncStatus).finish(any(), outcomes.capture());
+        ImageSyncStatus.Event outcome = outcomes.getValue();
         assertEquals(ImageSyncStatus.Status.FAILED, outcome.status());
         assertEquals("图片同步失败，请稍后重试", outcome.message());
     }

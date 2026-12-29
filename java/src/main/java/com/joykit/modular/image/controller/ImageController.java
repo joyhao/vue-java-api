@@ -50,7 +50,7 @@ public class ImageController {
     @PostMapping("/sync")
     @RequirePermission(Permissions.IMAGE_SYNC)
     public Result<UUID> sync() {
-        return Result.success(imageService.startSync());
+        return imageService.startSync();
     }
 
     @Operation(summary = ImageApiDocs.SYNC_STATE_SUMMARY, description = ImageApiDocs.SYNC_STATE_DESCRIPTION)

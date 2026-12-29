@@ -33,6 +33,8 @@ const {
 /** 是否有同步正在进行，不限于本页面发起的；同步期间列表照常可以浏览 */
 const syncing = ref(false)
 let stopWatchingSync: (() => void) | undefined
+/** 本页面发起的同步编号；被 409 拒绝时没有自己的编号，只等正在进行的那一次 */
+let mySyncId: string | null = null
 
 function search() {
   query.keyword = keyword.value.trim()
@@ -45,16 +47,21 @@ async function refresh() {
 
 async function onSync() {
   if (syncing.value) return
+  // 先进入同步中：按钮立刻转成 loading 并禁用，请求返回之前的连点不会再多发一次
+  syncing.value = true
   try {
-    await syncImages()
+    mySyncId = await syncImages()
   } catch (exception) {
     // 已经有同步在进行：不算错误，接着去查它的结果
-    if (!(isAxiosError(exception) && exception.response?.status === 409)) {
+    if (isAxiosError(exception) && exception.response?.status === 409) {
+      mySyncId = null
+      ElMessage.info('已有同步正在进行，正在等待它完成')
+    } else {
+      syncing.value = false
       ElMessage.error(messageOf(exception))
       return
     }
   }
-  syncing.value = true
   watchSync()
 }
 
@@ -65,9 +72,14 @@ function watchSync() {
     syncing.value = false
     if (state?.status === 'DONE' && state.result) {
       const result = state.result
-      ElMessage.success(
-        `同步完成：扫描 ${result.scanned} 个，新增 ${result.inserted}，更新 ${result.updated}，移除 ${result.removed}`,
-      )
+      // 等待期间可能又有人发起了新的同步，状态里已经是它的结果：只提示已同步，不显示它的数字
+      if (mySyncId && state.id !== mySyncId) {
+        ElMessage.success('图片目录已同步')
+      } else {
+        ElMessage.success(
+          `同步完成：扫描 ${result.scanned} 个，新增 ${result.inserted}，更新 ${result.updated}，移除 ${result.removed}`,
+        )
+      }
       void reload()
     } else if (state?.status === 'FAILED') {
       ElMessage.error(state.message || '图片同步失败，请稍后重试')
