@@ -124,19 +124,25 @@ public class ImageService {
 
     @Transactional(readOnly = true)
     public Result<PageResult<ImageVO>> findPage(ImageQueryDTO dto) {
+        int pageIndex = dto.getPageIndex();
+        int pageSize = dto.getPageSize();
         // 传 true 或者不传（null）都统计总数，只有显式传 false 才跳过
         boolean withCount = !Boolean.FALSE.equals(dto.getWithCount());
         var query = new LambdaQueryWrapper<ImagePO>();
         if (StringUtils.hasText(dto.getKeyword())) {
-            query.apply("name ILIKE {0} ESCAPE '!'", Utils.contains(dto.getKeyword()));
+            String pattern = Utils.contains(dto.getKeyword());
+            query.apply("name ILIKE {0} ESCAPE '!'", pattern);
         }
         // 同名文件可能分属不同子目录，补上 id 作为第二排序键，翻页时顺序才稳定
         query.orderByAsc(ImagePO::getName).orderByAsc(ImagePO::getId);
 
-        Page<ImagePO> page = imageMapper.selectPage(
-                new Page<>(dto.getPageIndex(), dto.getPageSize(), withCount), query);
-        List<ImageVO> list = page.getRecords().stream().map(this::toVo).toList();
-        return Result.success(new PageResult<>(withCount ? page.getTotal() : null, list));
+        Page<ImagePO> page = new Page<>(pageIndex, pageSize, withCount);
+        Page<ImagePO> result = imageMapper.selectPage(page, query);
+        List<ImageVO> list = result.getRecords().stream().map(this::toVo).toList();
+        // 总数已知才回传，纯翻页时跳过统计，total 返回 null
+        Long total = withCount ? result.getTotal() : null;
+        PageResult<ImageVO> pageResult = new PageResult<>(total, list);
+        return Result.success(pageResult);
     }
 
     /**
