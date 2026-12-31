@@ -273,9 +273,7 @@ public class ImageService {
         }
         List<Path> files = new ArrayList<>();
         collectImages(imageRoot, files);
-        // 同步前排好序，保证每次同步的处理顺序一致
-        files.sort(Comparator.<Path, String>comparing(
-                path -> imageRoot.relativize(path).toString(), String.CASE_INSENSITIVE_ORDER));
+        sortFiles(files);
         List<ScannedImage> scanned = new ArrayList<>(files.size());
         for (Path path : files) {
             // 读不到大小（被占用、没有权限）就记 0，不让整个同步失败
@@ -294,6 +292,13 @@ public class ImageService {
                     pixels == null ? null : pixels[1]));
         }
         return scanned;
+    }
+
+    /** 同步前按相对路径不区分大小写排好序，保证每次同步的处理顺序一致 */
+    private void sortFiles(List<Path> files) {
+        //String.CASE_INSENSITIVE_ORDER 路径不区分大小写排
+        files.sort(Comparator.<Path, String>comparing(
+                path -> imageRoot.relativize(path).toString(), String.CASE_INSENSITIVE_ORDER));
     }
 
     /**
@@ -399,7 +404,9 @@ public class ImageService {
         String publicUrl = publicBaseUrl.isEmpty() ? null
                 : publicBaseUrl + UriUtils.encodePath(
                         po.getRelativePath().replace(File.separatorChar, '/'), StandardCharsets.UTF_8);
-        return imageMapping.poToVo(po, urlFor(base + "/thumbnail"), urlFor(base + "/content"), publicUrl);
+        // 只拼路径，不检查文件是否还在：列表展示不该因为磁盘上少了某个文件而失败
+        String absolutePath = imageRoot.resolve(po.getRelativePath()).toAbsolutePath().normalize().toString();
+        return imageMapping.poToVo(po, urlFor(base + "/thumbnail"), urlFor(base + "/content"), publicUrl, absolutePath);
     }
 
     private static String urlFor(String path) {

@@ -112,6 +112,8 @@ class ImageServiceTest {
         assertEquals(1, result.getTotal());
         ImageVO vo = result.getList().getFirst();
         assertEquals("alpha.png", vo.name());
+        assertEquals("alpha.png", vo.relativePath());
+        assertEquals(images.resolve("alpha.png").toString(), vo.absolutePath());
         assertEquals(1024, vo.size());
         assertEquals(640, vo.width());
         assertEquals(480, vo.height());
@@ -140,6 +142,8 @@ class ImageServiceTest {
         ImageVO vo = hosted.findPage(new ImageQueryDTO()).getData().getList().getFirst();
 
         // 前缀末尾的 / 自动补齐；路径分隔符统一成 /，中文和空格按 URL 编码
+        assertEquals("壁纸/风景 图.png", vo.relativePath());
+        assertEquals(images.resolve("壁纸/风景 图.png").toString(), vo.absolutePath());
         assertEquals("http://localhost:9528/img/%E5%A3%81%E7%BA%B8/%E9%A3%8E%E6%99%AF%20%E5%9B%BE.png", vo.publicUrl());
         assertEquals("http://localhost:9007/api/images/" + po.getId() + "/content", vo.contentUrl());
         verify(imageMapper).selectPage(pageQuery.capture(), any());

@@ -4,6 +4,10 @@ import type { PageParams, PageResult, Result } from './types'
 export interface ImageItem {
   id: string
   name: string
+  /** 相对图片根目录的路径 */
+  relativePath: string
+  /** 图片文件的绝对路径 */
+  absolutePath: string
   /** 文件大小（字节） */
   size: number
   /** 像素宽度；读不出图片头时为 null */
