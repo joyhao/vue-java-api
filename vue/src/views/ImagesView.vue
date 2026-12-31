@@ -205,9 +205,8 @@ onUnmounted(() => stopWatchingSync?.())
     >
       <template v-if="preview">
         <div class="preview__stage">
-          <!-- 图片由 Nginx 静态托管时直接用它的地址；没有配置时原图要带登录态，经 request 加载 -->
+          <!-- 原图由 Nginx 静态托管，直接用它的地址 -->
           <img v-if="preview.publicUrl" :src="preview.publicUrl" :alt="preview.name" />
-          <AuthenticatedImage v-else :src="requestPath(preview.contentUrl)" :alt="preview.name" />
         </div>
         <dl class="preview__meta">
           <div>

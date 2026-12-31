@@ -14,6 +14,7 @@ import com.joykit.modular.image.mapping.ImageMapping;
 import com.joykit.modular.image.po.ImagePO;
 import com.joykit.modular.image.vo.ImageSyncVO;
 import com.joykit.modular.image.vo.ImageVO;
+
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -44,6 +45,7 @@ import javax.imageio.ImageIO;
 import javax.imageio.ImageReadParam;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.FileImageInputStream;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -60,7 +62,9 @@ import org.springframework.web.util.UriUtils;
 public class ImageService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ImageService.class);
-    /** 可以扫描入库的图片扩展名及其响应类型。类型只按扩展名判断，不去读文件内容猜。 */
+    /**
+     * 可以扫描入库的图片扩展名及其响应类型。类型只按扩展名判断，不去读文件内容猜。
+     */
     private static final Map<String, String> IMAGE_TYPES = Map.of(
             "jpg", MediaType.IMAGE_JPEG_VALUE,
             "jpeg", MediaType.IMAGE_JPEG_VALUE,
@@ -71,7 +75,9 @@ public class ImageService {
             "svg", "image/svg+xml",
             "ico", "image/x-icon",
             "avif", "image/avif");
-    /** Java 自带解码器的格式，能生成缩略图；带透明通道的格式一律存成 PNG。 */
+    /**
+     * Java 自带解码器的格式，能生成缩略图；带透明通道的格式一律存成 PNG。
+     */
     private static final Map<String, String> THUMBNAIL_TYPES = Map.of(
             "jpg", "jpg",
             "jpeg", "jpg",
@@ -81,7 +87,9 @@ public class ImageService {
     private static final Set<String> SKIPPED_DIRECTORY_NAMES = Set.of(
             "system volume information", "$recycle.bin", "recycler", "config.msi", "recovery", ".trashes");
     private static final Pattern ID_PATTERN = Pattern.compile("[0-9a-fA-F-]{36}");
-    /** 缩略图最长边的像素数 */
+    /**
+     * 缩略图最长边的像素数
+     */
     private static final int THUMBNAIL_EDGE = 480;
 
     private final ImageMapper imageMapper;
@@ -91,9 +99,13 @@ public class ImageService {
     private final ExecutorService syncExecutor;
     private final Path imageRoot;
     private final Path thumbnailDirectory;
-    /** Nginx 静态托管图片的地址前缀；未配置时为空串，原图改由本服务的接口返回 */
+    /**
+     * Nginx 静态托管图片的地址前缀；未配置时为空串，原图改由本服务的接口返回
+     */
     private final String publicBaseUrl;
-    /** 当前实例上是否有同步正在进行；同一时刻只允许一个 */
+    /**
+     * 当前实例上是否有同步正在进行；同一时刻只允许一个
+     */
     private final AtomicBoolean syncRunning = new AtomicBoolean();
 
     public ImageService(
@@ -118,7 +130,9 @@ public class ImageService {
         this.thumbnailDirectory = Path.of(thumbnailDirectory).toAbsolutePath().normalize();
     }
 
-    /** 可以直接写回响应的图片文件：磁盘路径和响应类型 */
+    /**
+     * 可以直接写回响应的图片文件：磁盘路径和响应类型
+     */
     public record ImageFile(Path path, String contentType) {
     }
 
@@ -145,7 +159,9 @@ public class ImageService {
         return Result.success(pageResult);
     }
 
-    /** 最近一次同步的状态；这个实例启动后还没有同步过时 data 为 null */
+    /**
+     * 最近一次同步的状态；这个实例启动后还没有同步过时 data 为 null
+     */
     public Result<ImageSyncStatus.Event> syncState() {
         return Result.success(syncStatus.current());
     }
@@ -173,7 +189,9 @@ public class ImageService {
         return Result.success(id);
     }
 
-    /** 后台线程里的同步主体：无论成败都记下一个结局 */
+    /**
+     * 后台线程里的同步主体：无论成败都记下一个结局
+     */
     private void runSync(UUID id) {
         ImageSyncStatus.Event outcome;
         try {
@@ -202,7 +220,9 @@ public class ImageService {
         return transaction.execute(status -> applySync(files));
     }
 
-    /** 扫描到的图片文件：相对路径、文件名、大小和像素尺寸都在事务外读好 */
+    /**
+     * 扫描到的图片文件：相对路径、文件名、大小和像素尺寸都在事务外读好
+     */
     private record ScannedImage(String relativePath, String name, long size, Integer width, Integer height) {
     }
 
@@ -305,7 +325,9 @@ public class ImageService {
         return scanned;
     }
 
-    /** 同步前按相对路径不区分大小写排好序，保证每次同步的处理顺序一致 */
+    /**
+     * 同步前按相对路径不区分大小写排好序，保证每次同步的处理顺序一致
+     */
     private void sortFiles(List<Path> files) {
         //String.CASE_INSENSITIVE_ORDER 路径不区分大小写排
         files.sort(Comparator.<Path, String>comparing(
@@ -342,7 +364,9 @@ public class ImageService {
         return IMAGE_TYPES.containsKey(extension(path.getFileName().toString()));
     }
 
-    /** 取最后一个 '.' 之后的扩展名并转成小写；没有扩展名时返回空串 */
+    /**
+     * 取最后一个 '.' 之后的扩展名并转成小写；没有扩展名时返回空串
+     */
     private static String extension(String name) {
         int dot = name.lastIndexOf('.');
         return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
@@ -352,10 +376,18 @@ public class ImageService {
         return UUID.nameUUIDFromBytes(relative.getBytes(StandardCharsets.UTF_8)).toString();
     }
 
-    /** 缩略图缓存文件：jpg 来源存成 JPEG，其余能解码的格式存成 PNG（保留透明通道） */
+    /**
+     * 缩略图缓存文件：jpg 来源存成 JPEG，其余能解码的格式存成 PNG（保留透明通道）
+     */
     private static Path thumbnailPath(Path directory, ImagePO po) {
-        String format = "jpg".equals(THUMBNAIL_TYPES.get(extension(po.getName()))) ? "jpg" : "png";
-        return directory.resolve(po.getId() + "." + format);
+        // 1. 取原图扩展名，查出它对应的缩略图格式（jpg / png）
+        String ext = extension(po.getName());
+        String thumbnailType = THUMBNAIL_TYPES.get(ext);
+        // 2. jpg 存成 jpeg，其余能解码的格式存成 png（保留透明通道）
+        String format = "jpg".equals(thumbnailType) ? "jpg" : "png";
+        // 3. 用图片 id 作为缓存文件名
+        String fileName = po.getId() + "." + format;
+        return directory.resolve(fileName);
     }
 
     private void deleteThumbnailQuietly(ImagePO po) {
@@ -369,27 +401,31 @@ public class ImageService {
 
     public ImageFile thumbnail(String id) {
         ImagePO po = requireImage(id);
+        // 原图片路径
         Path source = resolveFile(po);
+
+        // 组装缩略图路径
         Path cached = thumbnailPath(thumbnailDirectory, po);
         String extension = extension(po.getName());
+
+
+        // 磁盘中生成真实的缩略图文件
+        // isRegularFile 用来判断这个路径存在、且是一个普通文件, 如果是普通文件 说明这个文件存在
         if (!Files.isRegularFile(cached) && THUMBNAIL_TYPES.containsKey(extension)) {
             generateThumbnail(source, cached, extension);
         }
-        // 没有缩略图（格式无法解码、文件损坏）时退回原图
+
+        // 返回缩略图
+        // 缩略图已就绪：jpg 来源存成 JPEG，其余存成 PNG（保留透明通道）
         if (Files.isRegularFile(cached)) {
             return new ImageFile(cached, "jpg".equals(extension) ? MediaType.IMAGE_JPEG_VALUE : MediaType.IMAGE_PNG_VALUE);
         }
+        // 没有缩略图（格式无法解码、文件损坏）时退回原图
         return new ImageFile(source, IMAGE_TYPES.get(extension));
     }
 
-    public ImageFile content(String id) {
-        ImagePO po = requireImage(id);
-        return new ImageFile(resolveFile(po), IMAGE_TYPES.getOrDefault(extension(po.getName()),
-                MediaType.APPLICATION_OCTET_STREAM_VALUE));
-    }
-
     private ImagePO requireImage(String id) {
-        if (id == null || !ID_PATTERN.matcher(id).matches()) {
+        if (id == null) {
             throw notFound();
         }
         ImagePO po = imageMapper.selectById(id);
@@ -411,10 +447,10 @@ public class ImageService {
         // 图片文件由 Nginx 静态托管时，原图直接拼出它的地址；相对路径里的分隔符统一成 /，再做 URL 编码
         String publicUrl = publicBaseUrl.isEmpty() ? null
                 : publicBaseUrl + UriUtils.encodePath(
-                        po.getRelativePath().replace(File.separatorChar, '/'), StandardCharsets.UTF_8);
+                po.getRelativePath().replace(File.separatorChar, '/'), StandardCharsets.UTF_8);
         // 只拼路径，不检查文件是否还在：列表展示不该因为磁盘上少了某个文件而失败
         String absolutePath = imageRoot.resolve(po.getRelativePath()).toAbsolutePath().normalize().toString();
-        return imageMapping.poToVo(po, urlFor(base + "/thumbnail"), urlFor(base + "/content"), publicUrl, absolutePath);
+        return imageMapping.poToVo(po, urlFor(base + "/thumbnail"), publicUrl, absolutePath);
     }
 
     private static String urlFor(String path) {
@@ -425,7 +461,9 @@ public class ImageService {
         return new BusinessException(BusinessException.Kind.NOT_FOUND, "图片文件不存在");
     }
 
-    /** 只读图片头部的宽高，不解码整张图；格式无法识别或文件损坏时返回 null */
+    /**
+     * 只读图片头部的宽高，不解码整张图；格式无法识别或文件损坏时返回 null
+     */
     private static int[] pixels(Path file) {
         try (FileImageInputStream input = new FileImageInputStream(file.toFile())) {
             // 解码器
@@ -437,7 +475,7 @@ public class ImageService {
             try {
                 // 第三个参数 useSeek=true：允许按需跳转读取头/尾元数据，本身不解码像素
                 reader.setInput(input, true, true);
-                return new int[] {reader.getWidth(0), reader.getHeight(0)};
+                return new int[]{reader.getWidth(0), reader.getHeight(0)};
             } finally {
                 reader.dispose();
             }
@@ -446,7 +484,9 @@ public class ImageService {
         }
     }
 
-    /** 生成缩略图并缓存到 target；失败时只记日志，由调用方退回原图 */
+    /**
+     * 生成缩略图并缓存到 target；失败时只记日志，由调用方退回原图
+     */
     private void generateThumbnail(Path source, Path target, String extension) {
         Path temp = null;
         try {
@@ -460,10 +500,16 @@ public class ImageService {
             temp = Files.createTempFile(thumbnailDirectory, "thumb-", "." + format);
             // JPEG 不支持透明通道，透明部分按白底处理
             BufferedImage thumbnail = scale(decoded, "jpg".equals(format));
+
+            // ImageIO.write作用是把内存里的 BufferedImage 按指定格式编码并写到文件
             if (!ImageIO.write(thumbnail, format, temp.toFile())) {
                 return;
             }
+
+            // 把写完整的临时文件原子地改名成最终缓存文件：
+            // REPLACE_EXISTING 允许覆盖旧缓存，ATOMIC_MOVE 保证一步切换、并发请求不会读到半截文件
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+
             temp = null;
         } catch (IOException | RuntimeException exception) {
             LOG.warn("生成图片缩略图失败 {}: {}", source, exception.getMessage());
@@ -478,7 +524,9 @@ public class ImageService {
         }
     }
 
-    /** 解码整张图。大图先按比例跳过像素采样，解码后最多比目标尺寸大一倍，再精缩到目标尺寸。 */
+    /**
+     * 解码整张图。大图先按比例跳过像素采样，解码后最多比目标尺寸大一倍，再精缩到目标尺寸。
+     */
     private static BufferedImage readReduced(Path source) throws IOException {
         try (FileImageInputStream input = new FileImageInputStream(source.toFile())) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
@@ -488,9 +536,18 @@ public class ImageService {
             ImageReader reader = readers.next();
             try {
                 reader.setInput(input, true, true);
-                int sample = Math.max(1, Math.max(reader.getWidth(0), reader.getHeight(0)) / THUMBNAIL_EDGE);
+                // 1. 读原图的宽和高（只从图片头读，不解码像素）
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                // 2. 取较长的一边（像素数）
+                int longestEdge = Math.max(width, height);
+                // 3. 算采样步长：每 sample 个像素取 1 个，使解码结果最长边约等于缩略图尺寸；至少为 1
+                int sample = Math.max(1, longestEdge / THUMBNAIL_EDGE);
                 ImageReadParam param = reader.getDefaultReadParam();
+                // 4. 设置解码时的子采样：横竖都每隔 sample 个像素取 1 个，偏移 0 表示从第一个像素开始。
+                //    这样解码器直接产出缩小后的图，不会把整张原图解码进内存
                 param.setSourceSubsampling(sample, sample, 0, 0);
+                // 5. 按上面的采样参数解码第 0 帧（静态图只有一帧），返回缩小后的 BufferedImage
                 return reader.read(0, param);
             } finally {
                 reader.dispose();
@@ -498,21 +555,35 @@ public class ImageService {
         }
     }
 
-    /** 等比缩放到最长边不超过 THUMBNAIL_EDGE；小图不放大 */
+    /**
+     * 等比缩放到最长边不超过 THUMBNAIL_EDGE；小图不放大
+     */
     private static BufferedImage scale(BufferedImage source, boolean opaque) {
-        double ratio = Math.min(1.0, (double) THUMBNAIL_EDGE / Math.max(source.getWidth(), source.getHeight()));
-        int width = Math.max(1, (int) Math.round(source.getWidth() * ratio));
-        int height = Math.max(1, (int) Math.round(source.getHeight() * ratio));
+        // 1. 取原图较长的一边
+        int longestEdge = Math.max(source.getWidth(), source.getHeight());
+        // 2. 算理想缩放比例：让最长边恰好缩到 THUMBNAIL_EDGE
+        double rawRatio = (double) THUMBNAIL_EDGE / longestEdge;
+        // 3. 比例最多为 1，保证小图不放大（只缩不放）
+        double ratio = Math.min(1.0, rawRatio);
+
+        // 4. 按比例算出目标宽高
+        int width = (int) Math.round(source.getWidth() * ratio);
+        int height = (int) Math.round(source.getHeight() * ratio);
+
+        // 5. 建目标画布：opaque（JPEG 无透明通道）用 RGB，其余用 ARGB 保留透明通道
         BufferedImage target = new BufferedImage(width, height,
                 opaque ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = target.createGraphics();
         try {
+            // 6. 用双三次插值和高质量渲染，缩放后画质更好
             graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            // 7. JPEG 不支持透明，先铺白底，避免透明区域变成黑色
             if (opaque) {
                 graphics.setColor(java.awt.Color.WHITE);
                 graphics.fillRect(0, 0, width, height);
             }
+            // 8. 把原图按目标尺寸画进画布，完成缩放
             graphics.drawImage(source, 0, 0, width, height, null);
         } finally {
             graphics.dispose();

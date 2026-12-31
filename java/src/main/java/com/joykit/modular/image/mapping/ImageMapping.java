@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class ImageMapping {
-    public ImageVO poToVo(ImagePO po, String thumbnailUrl, String contentUrl, String publicUrl, String absolutePath) {
+    public ImageVO poToVo(ImagePO po, String thumbnailUrl, String publicUrl, String absolutePath) {
         return new ImageVO(
                 po.getId(),
                 po.getName(),
@@ -16,7 +16,6 @@ public class ImageMapping {
                 po.getWidth(),
                 po.getHeight(),
                 thumbnailUrl,
-                contentUrl,
                 publicUrl);
     }
 }

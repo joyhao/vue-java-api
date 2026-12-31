@@ -118,8 +118,7 @@ class ImageServiceTest {
         assertEquals(640, vo.width());
         assertEquals(480, vo.height());
         assertEquals("http://localhost:9007/api/images/" + po.getId() + "/thumbnail", vo.thumbnailUrl());
-        assertEquals("http://localhost:9007/api/images/" + po.getId() + "/content", vo.contentUrl());
-        // 没有配置 Nginx 静态托管：原图由本服务返回
+        // 没有配置 Nginx 静态托管：没有原图地址
         assertNull(vo.publicUrl());
     }
 
@@ -145,7 +144,6 @@ class ImageServiceTest {
         assertEquals("壁纸/风景 图.png", vo.relativePath());
         assertEquals(images.resolve("壁纸/风景 图.png").toString(), vo.absolutePath());
         assertEquals("http://localhost:9528/img/%E5%A3%81%E7%BA%B8/%E9%A3%8E%E6%99%AF%20%E5%9B%BE.png", vo.publicUrl());
-        assertEquals("http://localhost:9007/api/images/" + po.getId() + "/content", vo.contentUrl());
         verify(imageMapper).selectPage(pageQuery.capture(), any());
         assertTrue(pageQuery.getValue().searchCount());
     }
@@ -337,16 +335,12 @@ class ImageServiceTest {
     }
 
     @Test
-    void contentRefusesAnythingThatIsNotAStoredFileInsideTheImageDirectory() throws Exception {
+    void thumbnailRefusesAnythingOutsideTheImageDirectory() throws Exception {
         Path secret = Files.writeString(tempDirectory.resolve("secret.png"), "secret");
-
-        assertNotFound(() -> service.content("not-a-uuid"));
-        assertNotFound(() -> service.content(stored("missing.png", 1L).getId()));
 
         // relative_path 里夹带 .. 时，不能读到图片目录之外的文件
         ImagePO escape = stored("../secret.png", Files.size(secret));
         when(imageMapper.selectById(escape.getId())).thenReturn(escape);
-        assertNotFound(() -> service.content(escape.getId()));
         assertNotFound(() -> service.thumbnail(escape.getId()));
     }
 

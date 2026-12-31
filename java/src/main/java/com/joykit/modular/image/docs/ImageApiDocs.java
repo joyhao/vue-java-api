@@ -19,8 +19,4 @@ public final class ImageApiDocs {
     public static final String THUMBNAIL_SUMMARY = "获取图片缩略图";
     public static final String THUMBNAIL_DESCRIPTION =
         "返回最长边不超过 480 像素的缩略图，首次访问时生成并缓存到磁盘；无法解码的格式（如 SVG、WebP）直接返回原文件。图片不存在返回 HTTP 404。";
-
-    public static final String CONTENT_SUMMARY = "获取原图";
-    public static final String CONTENT_DESCRIPTION =
-        "由本服务返回图片原文件，用于未配置 Nginx 静态托管（app.image.public-base-url）的部署；已配置时请直接使用列表里的 publicUrl，不经过本服务。图片不存在或已被移走返回 HTTP 404。";
 }

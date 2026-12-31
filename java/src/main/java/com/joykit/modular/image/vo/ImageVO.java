@@ -12,8 +12,7 @@ public record ImageVO(
         @Schema(description = "像素宽度；读不出图片头时为 null") Integer width,
         @Schema(description = "像素高度；读不出图片头时为 null") Integer height,
         @Schema(description = "缩略图 HTTP 地址") String thumbnailUrl,
-        @Schema(description = "原图 HTTP 地址，由本服务返回") String contentUrl,
-        @Schema(description = "Nginx 静态托管的原图地址；未配置 app.image.public-base-url 时为 null，此时请使用 contentUrl")
+        @Schema(description = "Nginx 静态托管的原图地址；未配置 app.image.public-base-url 时为 null")
         String publicUrl
 ) {
 }

@@ -66,21 +66,19 @@ public class ImageController {
         return inline(imageService.thumbnail(id));
     }
 
-    @Operation(summary = ImageApiDocs.CONTENT_SUMMARY, description = ImageApiDocs.CONTENT_DESCRIPTION)
-    @GetMapping("/{id}/content")
-    public ResponseEntity<Resource> content(
-            @Parameter(description = "图片 ID", example = "4d7bdb7f-d6c5-3b74-a9ce-d02b482b3351")
-            @PathVariable String id) throws IOException {
-        return inline(imageService.content(id));
-    }
-
     /** 图片内容只对已登录且有权的人开放，不写进浏览器缓存，避免同一台电脑上换账号后还能读到 */
     private static ResponseEntity<Resource> inline(ImageService.ImageFile file) throws IOException {
+        // 直接返回图片原始字节流，不走 Result 的 JSON 包装，浏览器才能当图片渲染
         return ResponseEntity.ok()
+                // 声明图片类型（image/png、image/jpeg 等），让浏览器按对应格式解码
                 .contentType(MediaType.parseMediaType(file.contentType()))
+                // 告诉浏览器文件大小，便于显示进度、判断下载是否完整
                 .contentLength(Files.size(file.path()))
+                // 禁止浏览器缓存：换账号后不会读到上一个账号缓存的图片
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                // 禁止 MIME 嗅探，防止浏览器把响应当成别的内容类型解析
                 .header("X-Content-Type-Options", "nosniff")
+                // 把磁盘文件作为响应体写出
                 .body(new FileSystemResource(file.path()));
     }
 }

@@ -16,9 +16,7 @@ export interface ImageItem {
   height: number | null
   /** 缩略图地址 */
   thumbnailUrl: string
-  /** 原图地址，由后端接口返回 */
-  contentUrl: string
-  /** Nginx 静态托管的原图地址；后端未配置时为 null，此时使用 contentUrl */
+  /** Nginx 静态托管的原图地址；后端未配置时为 null */
   publicUrl: string | null
 }
 
