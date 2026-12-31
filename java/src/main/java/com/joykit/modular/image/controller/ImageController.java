@@ -11,7 +11,6 @@ import com.joykit.modular.image.service.ImageService;
 import com.joykit.modular.image.service.ImageSyncStatus;
 import com.joykit.modular.image.vo.ImageVO;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -60,9 +59,7 @@ public class ImageController {
 
     @Operation(summary = ImageApiDocs.THUMBNAIL_SUMMARY, description = ImageApiDocs.THUMBNAIL_DESCRIPTION)
     @GetMapping("/{id}/thumbnail")
-    public ResponseEntity<Resource> thumbnail(
-            @Parameter(description = "图片 ID", example = "4d7bdb7f-d6c5-3b74-a9ce-d02b482b3351")
-            @PathVariable String id) throws IOException {
+    public ResponseEntity<Resource> thumbnail(@PathVariable String id) throws IOException {
         return inline(imageService.thumbnail(id));
     }
 
