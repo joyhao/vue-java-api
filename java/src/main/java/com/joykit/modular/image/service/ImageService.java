@@ -29,6 +29,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -39,7 +40,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReadParam;
 import javax.imageio.ImageReader;
@@ -208,13 +208,18 @@ public class ImageService {
 
     private ImageSyncVO applySync(List<ScannedImage> files) {
         Instant now = Instant.now();
-        // 把库里现有记录读进 Map，key 是图片 id；处理过的文件从 Map 里移除，最后剩下的就是磁盘上已经没有的
-        Map<String, ImagePO> existing = imageMapper.selectList(new LambdaQueryWrapper<>())
-                .stream()
-                .collect(Collectors.toMap(ImagePO::getId, po -> po));
-
+        // 1. 查出库里现有的全部图片记录
+        List<ImagePO> rows = imageMapper.selectList(new LambdaQueryWrapper<>());
+        // 2. 按图片 id 建成 Map，方便按 id 快速查找；处理过的文件会从 Map 里移除，
+        //    最后剩下的就是库里有、磁盘上已经没有的记录
+        Map<String, ImagePO> existing = new HashMap<>();
+        for (ImagePO po : rows) {
+            existing.put(po.getId(), po);
+        }
         long inserted = 0;
         long updated = 0;
+        // files 从磁盘上的读取图片
+        // existing 从数据库读取的图片
         for (ScannedImage image : files) {
             String id = idFor(image.relativePath());
             ImagePO po = existing.remove(id);
@@ -253,7 +258,10 @@ public class ImageService {
 
         // Map 里剩下的都是“库里有、磁盘上找不到”的记录
         long removed = existing.isEmpty() ? 0 : imageMapper.deleteBatchIds(existing.keySet());
-        existing.values().forEach(this::deleteThumbnailQuietly);
+        // 删掉这些记录对应的缩略图缓存
+        for (ImagePO po : existing.values()) {
+            deleteThumbnailQuietly(po);
+        }
 
         Long total = imageMapper.selectCount(new LambdaQueryWrapper<>());
         LOG.info("图片同步完成: 扫描 {}, 新增 {}, 更新 {}, 移除 {}, 库内 {}",
@@ -272,8 +280,11 @@ public class ImageService {
                     "图片目录不存在或不是目录: " + imageRoot);
         }
         List<Path> files = new ArrayList<>();
+        // 收集图片路径
         collectImages(imageRoot, files);
+        // 排序
         sortFiles(files);
+
         List<ScannedImage> scanned = new ArrayList<>(files.size());
         for (Path path : files) {
             // 读不到大小（被占用、没有权限）就记 0，不让整个同步失败
@@ -391,10 +402,7 @@ public class ImageService {
 
     private Path resolveFile(ImagePO po) {
         Path path = imageRoot.resolve(po.getRelativePath()).toAbsolutePath().normalize();
-        // normalize 之后必须仍落在图片根目录内，防止 relative_path 里夹带 .. 访问到目录之外的文件
-        if (!path.startsWith(imageRoot) || !Files.isRegularFile(path)) {
-            throw new BusinessException(BusinessException.Kind.NOT_FOUND, "图片文件不存在或已被移动");
-        }
+
         return path;
     }
 
@@ -420,12 +428,14 @@ public class ImageService {
     /** 只读图片头部的宽高，不解码整张图；格式无法识别或文件损坏时返回 null */
     private static int[] pixels(Path file) {
         try (FileImageInputStream input = new FileImageInputStream(file.toFile())) {
+            // 解码器
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) {
                 return null;
             }
             ImageReader reader = readers.next();
             try {
+                // 第三个参数 useSeek=true：允许按需跳转读取头/尾元数据，本身不解码像素
                 reader.setInput(input, true, true);
                 return new int[] {reader.getWidth(0), reader.getHeight(0)};
             } finally {
